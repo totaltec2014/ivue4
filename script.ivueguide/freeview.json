@@ -1,4 +1,4 @@
-{
+i{
     "uk channels": {
         "3000": {
             "name": "BBC One",
@@ -168,20 +168,14 @@
             "xml_id": "BBCOneScotland.uk",
             "category": "Entertainment"
         },
-        "unmapped_01": {
-            "name": "BBC Two Scotland",
-            "logo": "",
-            "xml_id": "",
-            "category": "Entertainment"
-        },
         "2083": {
-            "name": "BBC One Wal",
+            "name": "BBC One Wales",
             "logo": "special://home/userdata/addon_data/script.ivueguide.beta/logos/BBC One Wal.png",
             "xml_id": "BBCOneWal.uk",
             "category": "Entertainment"
         },
         "3015": {
-            "name": "BBC Two Wal",
+            "name": "BBC Two Wales",
             "logo": "special://home/userdata/addon_data/script.ivueguide.beta/logos/BBC Two Wal.png",
             "xml_id": "BBCTwoWal.uk",
             "category": "Entertainment"
