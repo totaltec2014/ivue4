@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="UTF-8" standalone="yes"?>
-<addon id="script.ivueguide" name="Ivue TV Guide" version="4.3.2" provider-name="iVue Tv Guide">
+<addon id="script.ivueguide.beta" name="Ivue TV Guide Beta" version="0.0.2" provider-name="iVue Tv Guide">
 	<requires>
 		<import addon="script.module.simplejson" version="2.0.10"/>
 		<import addon="script.module.beautifulsoup4" />
@@ -9,8 +9,8 @@
     <extension point="xbmc.service" library="service.py" start="login"/>
 	<extension point="xbmc.addon.metadata">
 	<provides>video</provides>
-		<description lang="en">Reworked faster and cleaner than ever FreeVUE based tv guide system #teamiVue, Huge thanks to all coders out there for getting involved.</description>
-		<disclaimer lang="en">Beta Release of Ivue Guide aka FreeVUE and is forked and based on FTV Guide, Dixie , Ivue ,Primeval, tommy winthers original code, </disclaimer>
+		<description lang="en">Reworked faster and cleaner than ever by KLS FreeVUE  original code based on tv guide system #teamiVue, Huge thanks to all coders out there for getting involved.</description>
+		<disclaimer lang="en"></disclaimer>
 		<assets>
             <icon>icon.png</icon>
             <fanart>fanart.jpg</fanart>
