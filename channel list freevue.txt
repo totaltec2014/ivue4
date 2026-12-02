@@ -1,0 +1,40 @@
+BBC One
+BBC Two
+BBC Three
+BBC Four
+ITV1
+ITV2
+ITV3
+ITV4
+ITVBe
+Channel 4
+E4
+More4
+Film4
+4seven
+Channel 5
+5Star
+5USA
+5Action
+Blaze
+RTE one
+RTE Two
+TG4
+BBC One Northern Ireland
+BBC Two Northern Ireland
+Alba
+STV
+BBC Scotland
+BBC One Scotland
+BBC Two Scotland
+BBC One Wales
+BBC Two Wales
+S4C
+BBC News Channel
+BBC Parliament
+Sky News
+RTE News
+CBBC
+CBeebies
+RTE jr
+Cula4
