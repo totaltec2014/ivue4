@@ -12,8 +12,8 @@
 	<extension point="xbmc.addon.metadata">
 		<provides>video</provides>
 		<summary>Electronic Programme Guide for Kodi</summary>
-		<description lang="en">iVue TV Guide is an Electronic Programme Guide (EPG) for Kodi. It displays programme schedules and can link channels to compatible Kodi add-ons already installed by the user for playback. iVue does not provide, host or stream television channels or media.</description>
-		<disclaimer lang="en">Playback is handled by third-party add-ons and services. Users are responsible for installing and configuring those add-ons and for complying with their terms and applicable laws.</disclaimer>
+		<description lang="en">iVue Guide is an electronic programme guide (EPG) for Kodi. It displays TV listings and programme information from configured EPG sources, with optional links to separately installed Kodi add-ons for supported catch-up services.</description>
+		<disclaimer lang="en">iVue Guide is an EPG interface only. It does not provide TV channels, subscriptions, playlists or media streams. Any playback or catch-up access depends on sources configured by the user and/or separately installed third-party Kodi add-ons. iVue Guide is not affiliated with or endorsed by the BBC, ITV or other broadcasters or third-party add-on developers.</disclaimer>
 		<assets>
 			<icon>icon.png</icon>
 			<fanart>fanart.jpg</fanart>
