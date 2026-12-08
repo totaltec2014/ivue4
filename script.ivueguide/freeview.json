@@ -228,5 +228,11 @@
             "xml_id": "RTEjr.ie",
             "category": "Other"
         },
+        "1861": {
+            "name": "Cula4",
+            "logo": "special://home/userdata/addon_data/script.ivueguide.beta/logos/Cula4.png",
+            "xml_id": "Cula4.ie",
+            "category": "Other"
+        }
     }
 }
