@@ -1,5 +1,10 @@
-#This TV guide has been re skinned using the original developers code all credits must go to them ie FXB78,Bluezed tommy winther dixie Ray Wilson Ivue etc, 
+iVue TV Guide 21.0.0
+--------------------
+- Clarified that iVue is an Electronic Programme Guide (EPG) for Kodi.
+- Documented optional playback hand-off to compatible third-party Kodi add-ons.
+- Clarified that iVue does not provide, host or stream TV channels or media.
+- Updated add-on description, disclaimer and documentation.
 
---------------------------
+Earlier releases
+----------------
 Initial release 0.0.1
---------------------------
