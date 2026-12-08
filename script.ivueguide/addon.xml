@@ -1,23 +1,24 @@
 <?xml version="1.0" encoding="UTF-8" standalone="yes"?>
-<addon id="script.ivueguide" name="Ivue TV Guide" version="21.0.0" provider-name="iVue Tv Guide">
+<addon id="script.ivueguide" name="iVue TV Guide" version="21.0.0" provider-name="iVue">
 	<requires>
 		<import addon="script.module.simplejson" version="2.0.10"/>
-		<import addon="script.module.beautifulsoup4" />
-		<import addon="script.module.requests" />
-		<import addon="script.module.pil" />
+		<import addon="script.module.beautifulsoup4"/>
+		<import addon="script.module.requests"/>
+		<import addon="script.module.pil"/>
 	</requires>
 	<extension point="xbmc.python.script" library="addon.py"/>
-    <extension point="xbmc.service" library="service.py" start="login"/>
+	<extension point="xbmc.service" library="service.py" start="login"/>
 	<extension point="xbmc.addon.metadata">
-	<provides>video</provides>
-		<description lang="en">Final Final Final ISH Release of Ivue Guide, simple free and effective, We hope you like it now with category intergration #teamiVue, Huge thanks to all coders out there for getting involved.</description>
-		<disclaimer lang="en">Final Release of Ivue Guide and is forked and based on FTV Guide, Dixie , Ivue ,Primeval, tommy winthers original code, </disclaimer>
+		<provides>video</provides>
+		<summary>Electronic Programme Guide for Kodi</summary>
+		<description lang="en">iVue TV Guide is an Electronic Programme Guide (EPG) for Kodi. It displays programme schedules and can link channels to compatible Kodi add-ons already installed by the user for playback. iVue does not provide, host or stream television channels or media.</description>
+		<disclaimer lang="en">Playback is handled by third-party add-ons and services. Users are responsible for installing and configuring those add-ons and for complying with their terms and applicable laws.</disclaimer>
 		<assets>
-            <icon>icon.png</icon>
-            <fanart>fanart.jpg</fanart>
-            <screenshot>resources/images/screenshot-01.jpg</screenshot>
-            <screenshot>resources/images/screenshot-02.jpg</screenshot>
-            <screenshot>resources/images/screenshot-03.jpg</screenshot>
-        </assets>
+			<icon>icon.png</icon>
+			<fanart>fanart.jpg</fanart>
+			<screenshot>resources/images/screenshot-01.jpg</screenshot>
+			<screenshot>resources/images/screenshot-02.jpg</screenshot>
+			<screenshot>resources/images/screenshot-03.jpg</screenshot>
+		</assets>
 	</extension>
 </addon>
