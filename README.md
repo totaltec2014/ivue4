@@ -23,4 +23,4 @@ Those third-party add-ons and services are not bundled with iVue and are not ope
 
 ## Credits
 
-iVue builds on the original TV Guide project and the work of its contributors. Thanks to the original developers and the wider Kodi community.
+iVue builds on the original TV Guide project and the work of its contributors. Special thanks to KLS for their support of the iVue project, and to the original developers and wider Kodi community.
