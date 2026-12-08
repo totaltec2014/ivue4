@@ -1,44 +1,46 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <addons>
-<addon id="script.ivueguide" name="Ivue TV Guide " version="21.0.0" provider-name="iVue Tv Guide">
+<addon id="script.ivueguide" name="iVue TV Guide" version="21.0.0" provider-name="iVue">
 	<requires>
 		<import addon="script.module.simplejson" version="2.0.10"/>
-		<import addon="script.module.beautifulsoup4" />
-		<import addon="script.module.requests" />
+		<import addon="script.module.beautifulsoup4"/>
+		<import addon="script.module.requests"/>
+		<import addon="script.module.pil"/>
 	</requires>
 	<extension point="xbmc.python.script" library="addon.py"/>
-    <extension point="xbmc.service" library="service.py" start="login"/>
+	<extension point="xbmc.service" library="service.py" start="login"/>
 	<extension point="xbmc.addon.metadata">
-	<provides>video</provides>
-		<description lang="en">Reworked faster and cleaner than ever by KLS FreeVUE  original code based on tv guide system #teamiVue, Huge thanks to all coders out there for getting involved.</description>
-		<disclaimer lang="en">This is Based solely on UK freeview TV</disclaimer>
+		<provides>video</provides>
+		<summary>Electronic Programme Guide for Kodi</summary>
+		<description lang="en">iVue TV Guide is an Electronic Programme Guide (EPG) for Kodi. It displays programme schedules and can link channels to compatible Kodi add-ons already installed by the user for playback. iVue does not provide, host or stream television channels or media.</description>
+		<disclaimer lang="en">Playback is handled by third-party add-ons and services. Users are responsible for installing and configuring those add-ons and for complying with their terms and applicable laws.</disclaimer>
 		<assets>
-            <icon>icon.png</icon>
-            <fanart>fanart.jpg</fanart>
-            <screenshot>resources/images/screenshot-01.jpg</screenshot>
-            <screenshot>resources/images/screenshot-02.jpg</screenshot>
-            <screenshot>resources/images/screenshot-03.jpg</screenshot>
-        </assets>
+			<icon>icon.png</icon>
+			<fanart>fanart.jpg</fanart>
+			<screenshot>resources/images/screenshot-01.jpg</screenshot>
+			<screenshot>resources/images/screenshot-02.jpg</screenshot>
+			<screenshot>resources/images/screenshot-03.jpg</screenshot>
+		</assets>
 	</extension>
 </addon>
 
-<addon id="xbmc.repo.ivueguide" name="iVue2 TV Guide Repo" version="0.0.3" provider-name="iVue">
+<addon id="xbmc.repo.ivueguide" name="iVue TV Guide Repository" version="0.0.3" provider-name="iVue">
 	<extension point="xbmc.addon.repository" name="iVue TV Guide Add-ons Repository">
 		<dir>
-		    <info compressed="false">https://raw.githubusercontent.com/totaltec2014/ivue4/master/addons.xml</info>
-		    <checksum>https://raw.githubusercontent.com/totaltec2014/ivue4/master/addons.xml.md5</checksum>
-		    <datadir zip="true">https://raw.githubusercontent.com/totaltec2014/ivue4/master/</datadir>
+			<info compressed="false">https://raw.githubusercontent.com/totaltec2014/ivue4/main/addons.xml</info>
+			<checksum>https://raw.githubusercontent.com/totaltec2014/ivue4/main/addons.xml.md5</checksum>
+			<datadir zip="true">https://raw.githubusercontent.com/totaltec2014/ivue4/main/</datadir>
 		</dir>
 	</extension>
 	<extension point="xbmc.addon.metadata">
-		<summary>Install iVue2 TV Guide </summary>
-		<description>Download and install for iVue Tv guide addons </description>
-		<disclaimer> Repo for iVue2 Tv guide addon </disclaimer>
+		<summary>Repository for the iVue TV Guide add-on</summary>
+		<description>Installs and provides updates for iVue TV Guide. The guide is an EPG only; playback, where configured, is handled by separate third-party Kodi add-ons.</description>
+		<disclaimer>Third-party add-ons and services are not included. Users are responsible for their installation and use.</disclaimer>
 		<platform>all</platform>
 		<assets>
-            <icon>icon.png</icon>
-            <fanart>fanart.jpg</fanart>
-        </assets>
+			<icon>icon.png</icon>
+			<fanart>fanart.jpg</fanart>
+		</assets>
 	</extension>
 </addon>
 
