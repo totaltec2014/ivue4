@@ -1,50 +1,26 @@
-🛠️ **HOW TO INSTALL iVue TV GUIDE IN KODI**
+# iVue TV Guide for Kodi
 
-Follow these steps to install the iVue repository and TV Guide.
+iVue TV Guide is an **Electronic Programme Guide (EPG)** for Kodi. It displays programme schedules and provides a familiar TV guide interface.
 
-**STEP 1: Add the iVue source**
-1. Open Kodi.
-2. Go to **Settings (cog icon)**.
-3. Select **File Manager**.
-4. Choose **Add Source**.
-5. Select `<None>` and enter:
+**iVue does not supply, host or stream television channels or media.** Where configured, selecting a programme or channel can hand playback off to a compatible third-party Kodi add-on that the user has independently installed. The available integration entries are maintained in `script.ivueguide/addons.ini`.
 
-`https://ivuetvguide.com/install`
+## Installation
 
-6. Name the source **iVue** and click OK.
+1. Open Kodi and go to **Settings → File Manager**.
+2. Select **Add Source**, choose `<None>`, and enter:
+   `https://ivuetvguide.com/install`
+3. Name the source **iVue** and confirm.
+4. Open **Add-ons → Add-on Browser → Install from ZIP file**.
+5. Select the iVue source and install the iVue repository ZIP.
+6. Return to **Add-ons → Install from Repository**.
+7. Open the **iVue TV Guide Repository**, choose **Program Add-ons**, select **iVue TV Guide**, and install it.
 
-**STEP 2: Install the repository**
-1. Return to the Kodi home screen.
-2. Go to **Add-ons**.
-3. Select the **Open Box icon** (Add-on Browser).
-4. Choose **Install from ZIP file**.
-5. Select the source named **iVue**.
-6. Open the repository folder and select the iVue repository ZIP file.
-7. Wait for the repository installation notification.
+## Optional playback integrations
 
-**STEP 3: Install iVue TV Guide**
-1. Select **Install from Repository**.
-2. Open the **iVue TV Guide Repository**.
-3. Select **Program Add-ons**.
-4. Choose **iVue TV Guide**.
-5. Select **Install**.
+iVue is an EPG, not a streaming service. If you want playback from within the guide, you may separately install and configure compatible Kodi add-ons that you choose to use. Check `script.ivueguide/addons.ini` for the integrations recognised by this build.
 
-**STEP 4: Install the required TV services**
+Those third-party add-ons and services are not bundled with iVue and are not operated by the iVue project. Their availability, accounts, geographic restrictions and terms of use are controlled by their respective providers. You are responsible for ensuring that your use complies with their terms and applicable laws.
 
-For the fullest experience and to get all 40 channels working, you'll also need to install these Kodi add-ons:
+## Credits
 
-- **Viwx (ITVX)** 
-- **Catch-up TV & More**
-- **BBC iPlayer WWW**
-
-Open each add-on after installation and **sign in using your own account details wherever a login is required**. Make sure the services are working before launching the guide.
-
-🌍 **IMPORTANT: UK GEOLOCATION REQUIREMENTS**
-
-The streaming services used by this setup are geographically restricted. Many channels require you to be located in the UK to access their live streams.
-
-If you're outside the UK, access may be restricted. A VPN with a UK server may help, but streaming providers can detect and block VPN connections, so access is not guaranteed. You must also comply with each service's terms and conditions.
-
-📺 **That's it!** Once the add-ons are installed, configured and working, launch iVue TV Guide and enjoy the classic TV guide experience.
-
-**40 channels. One guide. The classic iVue experience is back!**
+iVue builds on the original TV Guide project and the work of its contributors. Thanks to the original developers and the wider Kodi community.
