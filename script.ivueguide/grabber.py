@@ -29,10 +29,7 @@ _EPG_ADAPTER = requests.adapters.HTTPAdapter(pool_connections=24, pool_maxsize=2
 _EPG_SESSION.mount("https://", _EPG_ADAPTER)
 _EPG_SESSION.mount("http://", _EPG_ADAPTER)
 
-try:
-    translatePath = xbmcvfs.translatePath
-except:
-    translatePath = xbmc.translatePath
+translatePath = xbmcvfs.translatePath
 
 pyver = sys.version_info[0]
 prnum = ""

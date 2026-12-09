@@ -22,8 +22,7 @@ import xbmcaddon,xbmc,xbmcvfs,os
 import notification
 import xbmc
 import source
-try: translatePath = xbmcvfs.translatePath
-except: translatePath = xbmc.translatePath
+translatePath = xbmcvfs.translatePath
 ADDONID = xbmcaddon.Addon().getAddonInfo("id")
 ADDON = xbmcaddon.Addon(ADDONID) 
 

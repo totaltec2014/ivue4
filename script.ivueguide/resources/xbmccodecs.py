@@ -2,8 +2,7 @@ import xbmc, xbmcvfs
 import xbmcgui, os
 import json
 import utils
-try: translatePath = xbmcvfs.translatePath
-except: translatePath = xbmc.translatePath
+translatePath = xbmcvfs.translatePath
 databasePath = translatePath('special://profile/Database')
 addons27 = os.path.join(databasePath, 'Addons27.db')
 

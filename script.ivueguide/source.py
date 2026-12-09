@@ -38,8 +38,7 @@ import xbmcvfs
 import xbmcaddon
 import sqlite3
 import utils
-try: translatePath = xbmcvfs.translatePath
-except: translatePath = xbmc.translatePath
+translatePath = xbmcvfs.translatePath
 
 
 ADDONID = 'script.ivueguide'

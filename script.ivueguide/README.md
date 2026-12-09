@@ -2,7 +2,7 @@
 
 iVue TV Guide is an **Electronic Programme Guide (EPG)** for Kodi. It displays programme schedules and provides a familiar TV guide interface.
 
-**iVue does not supply, host or stream television channels or media.** Where configured, selecting a programme or channel can hand playback off to a compatible third-party Kodi add-on that the user has independently installed. The available integration entries are maintained in `script.ivueguide/addons.ini`.
+**iVue does not supply, host or stream television channels or media.** Where configured, selecting a programme or channel can hand playback off to a compatible third-party Kodi add-on that the user has independently installed. The available integration entries are maintained in `addons.ini`.
 
 ## Installation
 
@@ -17,7 +17,7 @@ iVue TV Guide is an **Electronic Programme Guide (EPG)** for Kodi. It displays p
 
 ## Optional playback integrations
 
-iVue is an EPG, not a streaming service. If you want playback from within the guide, you may separately install and configure compatible Kodi add-ons that you choose to use. Check `script.ivueguide/addons.ini` for the integrations recognised by this build.
+iVue is an EPG, not a streaming service. If you want playback from within the guide, you may separately install and configure compatible Kodi add-ons that you choose to use. Check `addons.ini` for the integrations recognised by this build.
 
 Those third-party add-ons and services are not bundled with iVue and are not operated by the iVue project. Their availability, accounts, geographic restrictions and terms of use are controlled by their respective providers. You are responsible for ensuring that your use complies with their terms and applicable laws.
 

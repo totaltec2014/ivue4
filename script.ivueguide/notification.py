@@ -25,6 +25,7 @@ import datetime
 import os
 import xbmc
 import xbmcgui
+import xbmcaddon
 import source as src
 
 from strings import *

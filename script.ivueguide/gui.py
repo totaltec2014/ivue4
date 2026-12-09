@@ -37,8 +37,7 @@ except: import urllib2 as urlrequest
 import base64
 import grabber
 from xml.etree import ElementTree
-try: translatePath = xbmcvfs.translatePath
-except: translatePath = xbmc.translatePath
+translatePath = xbmcvfs.translatePath
 import requests
 DEBUG = False
 
@@ -609,7 +608,7 @@ class TVGuide(xbmcgui.WindowXML):
                         yes_pressed=utils.dialog.yesno('[COLOR ffff7e14][B]IVUE REMINDER[/B][/COLOR]', 'Remove reminder for [COLOR ffff7e14]'+program.title+'[/COLOR]  '+formatTime(program.startDate),nolabel='Play',yeslabel='Remove')
 
                         if yes_pressed == 1:
-                            xbmc.executebuiltin('XBMC.Notification(%s, removed from planner, %s)' % (program.title, ICON))
+                            xbmc.executebuiltin('Notification(%s, removed from planner, %s)' % (program.title, ICON))
                             self.notification.removeNotification(program)
                             if not xbmc.Player().isPlaying():
                                 self.onRedrawEPG(self.channelIdx, self.viewStartDate)
@@ -621,7 +620,7 @@ class TVGuide(xbmcgui.WindowXML):
                         yes_pressed=utils.dialog.yesno('[COLOR ffff7e14][B]IVUE REMINDER[/B][/COLOR]', 'Would you like to set a reminder for [COLOR ffff7e14]'+program.title+'[/COLOR]  '+formatTime(program.startDate),nolabel='Play',yeslabel='Set')
 
                         if yes_pressed == 1:
-                            xbmc.executebuiltin('XBMC.Notification(%s, added to planner, %s)' % (program.title, ICON))
+                            xbmc.executebuiltin('Notification(%s, added to planner, %s)' % (program.title, ICON))
                             self.notification.addNotification(program)
                             if not xbmc.Player().isPlaying():
                                 self.onRedrawEPG(self.channelIdx, self.viewStartDate)
@@ -690,7 +689,7 @@ class TVGuide(xbmcgui.WindowXML):
                 if program is not None:
                     self.play(program, demand=False)
             else:
-                xbmc.executebuiltin('XBMC.Notification([B]%s[/B], invalid channel, %s)' % (chanNum,ICON))
+                xbmc.executebuiltin('Notification([B]%s[/B], invalid channel, %s)' % (chanNum,ICON))
 
 
     def playByNumOSD(self, num):
@@ -708,7 +707,7 @@ class TVGuide(xbmcgui.WindowXML):
                 if self.osdProgram is not None:
                     self.play(self.osdProgram, demand=False)
             else:
-                xbmc.executebuiltin('XBMC.Notification([B]%s[/B], invalid channel, %s)' % (chanNum,ICON))
+                xbmc.executebuiltin('Notification([B]%s[/B], invalid channel, %s)' % (chanNum,ICON))
 
 
     def _showContextMenu(self, program):
@@ -739,12 +738,12 @@ class TVGuide(xbmcgui.WindowXML):
         title = 'REMINDER SET'
         title2 = 'REMINDER REMOVED'
         if program.notificationScheduled:
-            xbmc.executebuiltin('XBMC.Notification(%s, removed from planner, %s)' % (program.title, ICON))
+            xbmc.executebuiltin('Notification(%s, removed from planner, %s)' % (program.title, ICON))
             self.notification.removeNotification(program)
             self.onRedrawEPG(self.channelIdx, self.viewStartDate)
             return program
         else:
-            xbmc.executebuiltin('XBMC.Notification(%s, added to planner, %s)' % (program.title, ICON))
+            xbmc.executebuiltin('Notification(%s, added to planner, %s)' % (program.title, ICON))
             self.notification.addNotification(program)
             self.onRedrawEPG(self.channelIdx, self.viewStartDate)
             return program
@@ -1209,7 +1208,7 @@ class TVGuide(xbmcgui.WindowXML):
 
             if url[0:9] == 'plugin://':
                 if self.alternativePlayback:
-                    xbmc.executebuiltin('XBMC.RunPlugin(%s)' % url)
+                    xbmc.executebuiltin('RunPlugin(%s)' % url)
                 elif self.osdEnabled:
                     self.player.play(item=url, windowed=True)
                 else:

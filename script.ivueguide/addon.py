@@ -21,8 +21,7 @@
 import xbmc,xbmcvfs,xbmcgui,xbmcaddon,os,shutil
 import urllib.request
 
-try: translatePath = xbmcvfs.translatePath
-except: translatePath = xbmc.translatePath
+translatePath = xbmcvfs.translatePath
 
 ADDONID =xbmcaddon.Addon().getAddonInfo("id")
 ADDON = xbmcaddon.Addon(ADDONID) 

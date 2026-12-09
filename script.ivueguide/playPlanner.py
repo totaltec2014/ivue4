@@ -1,12 +1,12 @@
 import xbmc
 import xbmcgui
 import xbmcaddon
+import sys
 import os
 import streaming
 import sqlite3
 import xbmcvfs
-try: translatePath = xbmcvfs.translatePath
-except: translatePath = xbmc.translatePath
+translatePath = xbmcvfs.translatePath
 ADDONID = 'script.ivueguide'
 ADDON = xbmcaddon.Addon(ADDONID)
 
@@ -66,7 +66,7 @@ def playChannel(url):
 
         if url[0:9] == 'plugin://':
             if ADDON.getSetting('alternative.playback') == 'true':
-                xbmc.executebuiltin('XBMC.RunPlugin(%s)' % url)
+                xbmc.executebuiltin('RunPlugin(%s)' % url)
             elif ADDON.getSetting('enable.osd') == 'true' and ADDON.getSetting('alternative.playback') != 'true':
                 player.play(item=url, windowed=True)
             else:

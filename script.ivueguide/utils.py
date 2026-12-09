@@ -25,8 +25,7 @@ import xbmc, xbmcgui, xbmcaddon, xbmcplugin ,re, base64
 import datetime
 import time
 import shutil
-try: translatePath = xbmcvfs.translatePath
-except: translatePath = xbmc.translatePath
+translatePath = xbmcvfs.translatePath
 addonID = 'script.ivueguide'
 
 addon = xbmcaddon.Addon(addonID)
