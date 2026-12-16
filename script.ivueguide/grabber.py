@@ -218,7 +218,7 @@ _CLEAN_NAME_ALIASES = {
     "film4": "Film4", "film 4": "Film4", "e4": "E4", "e4 extra": "E4 Extra", "4seven": "4seven",
     "channel 5": "Channel 5", "5star": "5STAR", "5usa": "5 USA", "5action": "5ACTION", "5select": "5SELECT",
     "sky arts": "Sky Arts", "sky news": "Sky News", "sky mix": "Sky Mix",
-    "rte one": "RTE One", "rte2": "RTE2", "rte two": "RTE2", "rtejr": "RTE jr", "rte news": "RTE News",
+    "rte one": "RTE One", "rte2": "RTE2", "RTE Two": "RTE2", "rtejr": "RTE jr", "rte news": "RTE News",
     "virgin media one": "Virgin Media One", "virgin media two": "Virgin Media Two",
     "virgin media three": "Virgin Media Three", "virgin media four": "Virgin Media Four", "tg4": "TG4",
 }
