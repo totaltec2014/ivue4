@@ -32,6 +32,7 @@ except ImportError:
 
 import os
 import xbmcaddon
+
 translatePath = xbmcvfs.translatePath
 
 adon    = 'script.ivueguide'

@@ -10,7 +10,7 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 import urllib3
 from PIL import Image, ImageFilter, ImageDraw, ImageChops
 import xbmcvfs, xbmcgui, xbmc
-
+from utils import local_strings as strings
 
 ADDON_ID = "script.ivueguide"
 
@@ -749,12 +749,11 @@ def _build_channel_list(raw_items, tree_paths, norm_map):
 
 
 
-def run(preloaded_items=None, background=False, ini_paths=None, skip_existing=True, progress_callback=None):
+def run(preloaded_items=None, background=False, ini_paths=None, skip_existing=True, progress_callback=None, pct_start=5.0, pct_span=20.0):
     t0 = time.time()
     built_count = 0
     done_count = 0
     count_lock = threading.Lock()
-    epg_t, pipe_t = 0.0, 0.0
     pbg = None
     try:
         os.makedirs(OUTPUT_DIR, exist_ok=True)
@@ -767,7 +766,6 @@ def run(preloaded_items=None, background=False, ini_paths=None, skip_existing=Tr
             except Exception:
                 pass
 
-        t_epg0 = time.time()
         if preloaded_items is not None:
             if skip_existing:
                 existing_files = set(os.listdir(OUTPUT_DIR))
@@ -781,27 +779,26 @@ def run(preloaded_items=None, background=False, ini_paths=None, skip_existing=Tr
 
             if pending_items:
                 if progress_callback:
-                    progress_callback(6.5, "Fetching HD logo list...")
+                    progress_callback(pct_start + 1.0, "Fetching HD logo list...")
                 else:
                     pbg = xbmcgui.DialogProgressBG()
-                    pbg.create("iVue Logos", "Fetching HD logo list...")
+                    pbg.create(strings(30103), strings(30115))
                 tree_paths, norm_map = load_github_tree_paths()
                 channels = _build_channel_list(pending_items, tree_paths, norm_map)
             else:
                 channels = []
         else:
             return
-        epg_t = time.time() - t_epg0
 
         if channels:
             total_ch = len(channels)
             if progress_callback:
-                progress_callback(7.0, f"Building {total_ch} logos...")
+                progress_callback(pct_start + 2.0, f"Building logos (0/{total_ch})...")
             elif pbg is None:
                 pbg = xbmcgui.DialogProgressBG()
-                pbg.create("iVue Logos", f"Building {total_ch} logos...")
+                pbg.create(strings(30103), strings(30113, total_ch))
             else:
-                pbg.update(5, "iVue Logos", f"Building {total_ch} logos...")
+                pbg.update(5, strings(30103), strings(30113, total_ch))
 
             size, mask = load_template_specs(TEMPLATE_PATH)
             overlay = build_shared_overlays(size, mask)
@@ -857,17 +854,15 @@ def run(preloaded_items=None, background=False, ini_paths=None, skip_existing=Tr
                     with count_lock:
                         built_count += 1
                         done_count += 1
-                        if done_count % 10 == 0 or done_count == total_ch:
-                            if progress_callback:
-                                skin_pct = 7.0 + (3.0 * done_count / total_ch)
-                                progress_callback(skin_pct, f"Built {done_count} / {total_ch} logos...")
-                            elif pbg is not None:
-                                pct = min(99, int(5 + (94.0 * done_count / total_ch)))
-                                pbg.update(pct, "iVue Logos", f"Built {done_count} / {total_ch}")
+                        if progress_callback:
+                            skin_pct = pct_start + 2.0 + ((pct_span - 2.0) * done_count / total_ch)
+                            progress_callback(skin_pct, f"Building logos ({done_count}/{total_ch})...")
+                        elif pbg is not None and (done_count % 10 == 0 or done_count == total_ch):
+                            pct = min(99, int(5 + (94.0 * done_count / total_ch)))
+                            pbg.update(pct, strings(30103), strings(30114, (done_count, total_ch)))
                 except Exception:
                     pass
 
-            t_pipe0 = time.time()
             with ThreadPoolExecutor(max_workers=NET_WORKERS) as net_ex, \
                  ThreadPoolExecutor(max_workers=CPU_WORKERS) as cpu_ex:
                 net_futs = [net_ex.submit(download_worker, c) for c in channels]
@@ -878,7 +873,6 @@ def run(preloaded_items=None, background=False, ini_paths=None, skip_existing=Tr
                         cpu_futs.append(cpu_ex.submit(render_worker, *res))
                 for cf in as_completed(cpu_futs):
                     cf.result()
-            pipe_t = time.time() - t_pipe0
 
             existing_after = set(os.listdir(OUTPUT_DIR))
             newly_missing = []
@@ -900,3 +894,4 @@ def run(preloaded_items=None, background=False, ini_paths=None, skip_existing=Tr
                 pbg.close()
             except Exception:
                 pass
+

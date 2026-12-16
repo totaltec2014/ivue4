@@ -29,8 +29,6 @@ import time
 from xml.etree import ElementTree
 import re
 import sys
-from strings import *
-
 import grabber
 import xbmc
 import xbmcgui
@@ -38,17 +36,23 @@ import xbmcvfs
 import xbmcaddon
 import sqlite3
 import utils
-translatePath = xbmcvfs.translatePath
+import ivue_dialog
+from utils import local_strings as strings
 
 
 ADDONID = 'script.ivueguide'
 ADDON = xbmcaddon.Addon(ADDONID)
 SETTINGS_TO_CHECK = ['source', 'xmltv.type', 'xmltv.file', 'xmltv.url', 'sub.xmltv.url', 'xmltv.logo.folder']
+translatePath = xbmcvfs.translatePath
 path_to_settings = translatePath('special://profile/addon_data/'+ADDONID)
 
 
 PY2 = sys.version_info[0] == 2
 PY3 = sys.version_info[0] == 3
+
+RE_SEASON_EPISODE_TEXT = re.compile(r"Season\s(\d+).*?Episode\s+(\d+).*", re.I | re.U)
+RE_SXXEXX = re.compile(r"S([0-9]+)E([0-9]+)", re.I | re.U)
+RE_PREFIX_CLEAN = re.compile(r'^(?:UK|USA/CA|USA|CA|INT|ENT|NZ|AU)\s*:\s*')
 
 class Channel(object):
     def __init__(self, id, title, logo=None, streamUrl=None, visible=True, weight=-1):
@@ -194,8 +198,10 @@ class Database(object):
         self.eventQueue.append(event)
         self.event.set()
 
-        while not method.__name__ in self.eventResults:
-            time.sleep(0.1)
+        monitor = xbmc.Monitor()
+        while method.__name__ not in self.eventResults:
+            if monitor.waitForAbort(0.1):
+                raise RuntimeError("Kodi is shutting down")
 
         result = self.eventResults.get(method.__name__)
         del self.eventResults[method.__name__]
@@ -219,6 +225,8 @@ class Database(object):
             try:
                 self.conn = sqlite3.connect(self.databasePath, detect_types=sqlite3.PARSE_DECLTYPES)
                 self.conn.execute('PRAGMA foreign_keys = ON')
+                self.conn.execute('PRAGMA journal_mode = WAL')
+                self.conn.execute('PRAGMA synchronous = NORMAL')
                 self.conn.row_factory = sqlite3.Row
 
                 # create and drop dummy table to check if database is locked
@@ -249,7 +257,7 @@ class Database(object):
                     except OSError:
                         pass
                     self.alreadyTriedUnlinking = True
-                    xbmcgui.Dialog().ok(ADDON.getAddonInfo('name'), strings(DATABASE_SCHEMA_ERROR_1)+', '+strings(DATABASE_SCHEMA_ERROR_2)+', '+strings(DATABASE_SCHEMA_ERROR_3))
+                    ivue_dialog.ok(ADDON.getAddonInfo('name'), strings(30157)+', '+strings(30158)+', '+strings(30159))
         
         return self.conn is not None
 
@@ -341,7 +349,11 @@ class Database(object):
         if isinstance(self.source, XMLTVSource) and not self.source.checkedOnStartup:
             self.source.checkedOnStartup = True
             self.source.didDownload = False
-            self.source.xmltvFile = self.source.updateLocalFile('freeview.xml', self.source.addon, progress_callback=progress_callback)
+            is_reminder_launch = bool(xbmcgui.Window(10000).getProperty('ivue.reminder.play'))
+            if is_reminder_launch and os.path.exists(self.source.xmltvFile):
+                xbmc.log('[script.ivueguide] Skipping XMLTV download for instant reminder playback', xbmc.LOGDEBUG)
+            else:
+                self.source.xmltvFile = self.source.updateLocalFile('freeview.xml', self.source.addon, progress_callback=progress_callback)
 
         if not self._isCacheExpired(date) and not self.source.needReset:
             return
@@ -386,11 +398,15 @@ class Database(object):
 
 
             imported = imported_channels = imported_programs = 0
+            program_batch = []
+            insert_prog_sql = (
+                'INSERT INTO programs(channel, title, start_date, end_date, description, categories, '
+                'image_large, image_small, season, episode, is_movie, date, language, source, updates_id) '
+                'VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
+            )
+
             for item in self.source.getDataFromExternal(date, progress_callback):
                 imported += 1
-
-                if imported % 10000 == 0:
-                    self.conn.commit()
 
                 if isinstance(item, Channel):
                     imported_channels += 1
@@ -412,21 +428,48 @@ class Database(object):
                         channel = program.channel.id
                     else:
                         channel = program.channel
-                    #xbmcgui.Dialog().ok('test',str(channel))
 
-                    try:
-                        c.execute(
-                            'INSERT INTO programs(channel, title, start_date, end_date, description, categories, image_large, image_small, season, episode, is_movie, date, language, source, updates_id) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
-                            [channel, program.title, program.startDate, program.endDate, program.description, program.categories,
-                             program.imageLarge, program.imageSmall, program.season, program.episode, program.is_movie,
-                             program.date, program.language, self.source.KEY, updatesId])
-                    except sqlite3.InterfaceError:
-                        #xbmcgui.Dialog().ok('test',str(channel))
-                        pass
+                    program_batch.append((
+                        channel, program.title, program.startDate, program.endDate, program.description, program.categories,
+                        program.imageLarge, program.imageSmall, program.season, program.episode, program.is_movie,
+                        program.date, program.language, self.source.KEY, updatesId
+                    ))
+
+                    if len(program_batch) >= 2000:
+                        try:
+                            c.executemany(insert_prog_sql, program_batch)
+                        except sqlite3.InterfaceError:
+                            for row in program_batch:
+                                try:
+                                    c.execute(insert_prog_sql, row)
+                                except sqlite3.InterfaceError:
+                                    pass
+                        program_batch = []
+                        self.conn.commit()
+
+            if program_batch:
+                try:
+                    c.executemany(insert_prog_sql, program_batch)
+                except sqlite3.InterfaceError:
+                    for row in program_batch:
+                        try:
+                            c.execute(insert_prog_sql, row)
+                        except sqlite3.InterfaceError:
+                            pass
                         
             if imported_channels == 0 or imported_programs == 0:
                 self.updateFailed = True
-                
+            else:
+                # Remove reminders for programmes that are no longer in the fresh grab
+                c.execute(
+                    'DELETE FROM notifications WHERE source=? AND NOT EXISTS ('
+                    'SELECT 1 FROM programs p WHERE p.channel = notifications.channel '
+                    'AND p.title = notifications.program_title '
+                    'AND p.start_date = notifications.start_date '
+                    'AND p.source = notifications.source)',
+                    [self.source.KEY]
+                )
+
             # channels updated
             c.execute("UPDATE sources SET channels_updated=? WHERE id=?", [datetime.datetime.now(), self.source.KEY])
 
@@ -434,34 +477,13 @@ class Database(object):
 
         #except SourceUpdateCanceledException:
         except Exception as e:
-            xbmcgui.Dialog().ok(strings(FETCH_ERROR_TITLE),str(e))
-            
-            
+            #ivue_dialog.ok(strings(30130), str(e))
+
             # force source update on next load
             c.execute('UPDATE sources SET channels_updated=? WHERE id=?', [0, self.source.KEY])
             c.execute("DELETE FROM updates WHERE source=?",
                       [self.source.KEY])  # cascades and deletes associated programs records
             self.conn.commit()
-            self.updateFailed = True
-        except Exception:
-            import traceback as tb
-            import sys
-
-            (etype, value, traceback) = sys.exc_info()
-            tb.print_exception(etype, value, traceback)
-
-            try:
-                self.conn.rollback()
-            except sqlite3.OperationalError:
-                pass  # no transaction is active
-
-            try:
-                # invalidate cached data
-                c.execute('UPDATE sources SET channels_updated=? WHERE id=?', [0, self.source.KEY])
-                self.conn.commit()
-            except sqlite3.OperationalError:
-                pass  # database is locked
-
             self.updateFailed = True
         finally:
             self.updateInProgress = False
@@ -492,7 +514,10 @@ class Database(object):
         channels = self._getChannelList(onlyVisible=True, all=get)
         
         if channelStart < 0:
-            channelStart = len(channels) - 1
+            if len(channels) > 0:
+                channelStart = ((len(channels) - 1) // Database.CHANNELS_PER_PAGE) * Database.CHANNELS_PER_PAGE
+            else:
+                channelStart = 0
         elif channelStart > len(channels) - 1:
             channelStart = 0
         channelEnd = channelStart + Database.CHANNELS_PER_PAGE
@@ -531,7 +556,6 @@ class Database(object):
         return self._invokeAndBlockForResult(self._programCategoriesOptions)
 
     def _programCategoriesOptions(self):
-        programList = []
         now = datetime.datetime.now()
         startTime = now - datetime.timedelta(days= 7)
         endTime = now + datetime.timedelta(days=7)
@@ -775,6 +799,7 @@ class Database(object):
                               row['description'], row['categories'], row['image_large'], row['image_small'], row['notification_scheduled'],
                               row['season'], row['episode'], row['is_movie'], row['date'], row['language'])
             programList.append(program)
+        c.close()
 
         return programList
 
@@ -789,19 +814,17 @@ class Database(object):
         c.close()
         return expired
 
+    _EPOCH = datetime.datetime(1970, 1, 1)
 
     @staticmethod
     def adapt_datetime(ts):
-        # http://docs.python.org/2/library/sqlite3.html#registering-an-adapter-callable
-        try: timet = time.mktime(ts.timetuple())
-        except: timet = time.mktime(ts.utctimetuple())
-        return timet
+        return (ts - Database._EPOCH).total_seconds()
 
     @staticmethod
     def convert_datetime(ts):
         try:
-            return datetime.datetime.fromtimestamp(float(ts))
-        except ValueError:
+            return Database._EPOCH + datetime.timedelta(seconds=float(ts))
+        except (ValueError, TypeError):
             return None
 
     def _createTables(self):
@@ -859,6 +882,9 @@ class Database(object):
                 c.execute('CREATE INDEX program_list_idx ON programs(source, channel, start_date, end_date)')
                 c.execute('CREATE INDEX start_date_idx ON programs(start_date)')
                 c.execute('CREATE INDEX end_date_idx ON programs(end_date)')
+            c.execute('CREATE INDEX IF NOT EXISTS channels_source_vis_weight_idx ON channels(source, visible, weight)')
+            c.execute('CREATE INDEX IF NOT EXISTS notifications_lookup_idx ON notifications(source, channel, program_title, start_date)')
+            
             # make sure we have a record in sources for this Source
             c.execute("INSERT OR IGNORE INTO sources(id, channels_updated) VALUES(?, ?)", [self.source.KEY, 0])
 
@@ -898,17 +924,18 @@ class Database(object):
 
     def showNotifications(self, channel, startDate):
         profilePath = translatePath(ADDON.getAddonInfo('profile'))
-        self.databasePath = os.path.join(profilePath, Database.SOURCE_DB)
-        self.conn = sqlite3.connect(self.databasePath, detect_types=sqlite3.PARSE_DECLTYPES) 
-        c = self.conn.cursor()
-        c.execute("SELECT channel_title FROM notifications WHERE channel=? AND start_date=?", [channel.id, startDate])
-        stream_url = c.fetchone()
-        c.close()
-
-        if stream_url:
-            return stream_url[0]
-        else:
-            return None
+        dbPath = os.path.join(profilePath, Database.SOURCE_DB)
+        conn = None
+        try:
+            conn = sqlite3.connect(dbPath, detect_types=sqlite3.PARSE_DECLTYPES)
+            c = conn.cursor()
+            c.execute("SELECT channel_title FROM notifications WHERE channel=? AND start_date=?", [channel.id, startDate])
+            stream_url = c.fetchone()
+            c.close()
+            return stream_url[0] if stream_url else None
+        finally:
+            if conn:
+                conn.close()
 
     def getNotifications(self, daysLimit=7):
         return self._invokeAndBlockForResult(self._getNotifications, daysLimit)
@@ -920,7 +947,7 @@ class Database(object):
         c.execute(
             "SELECT DISTINCT c.id, c.title, p.title, p.start_date FROM notifications n, channels c, programs p WHERE n.channel = c.id AND p.channel = c.id AND n.program_title = p.title AND n.source=? AND p.start_date >= ? AND p.end_date <= ?",
             [self.source.KEY, start, end])
-        programs = c.fetchone()
+        programs = c.fetchall()
         c.close()
 
         return programs
@@ -929,8 +956,6 @@ class Database(object):
         return self._invokeAndBlockForResult(self._showReminders, daysLimit)
 
     def _showReminders(self, daysLimit):
-        start = datetime.datetime.now()
-        end = start + datetime.timedelta(days=daysLimit)
         programList = list()
         c = self.conn.cursor()
         c.execute(
@@ -1021,7 +1046,7 @@ class XMLTVSource(Source):
             self.needReset = True
             self.didDownload = True
         elif retVal == fetcher.FETCH_ERROR:
-            xbmcgui.Dialog().ok(strings(FETCH_ERROR_TITLE), strings(FETCH_ERROR_LINE1)+', '+strings(FETCH_ERROR_LINE2))
+            ivue_dialog.ok(strings(30130), strings(30131)+', '+strings(30132))
         return path
 
     def getDataFromExternal(self, date, progress_callback=None):
@@ -1062,11 +1087,7 @@ class XMLTVSource(Source):
                 return None
 
             # normalize the given time to UTC by applying the timedelta provided in the timestamp
-            try:
-                t_tmp = datetime.datetime.strptime(dateString, '%Y%m%d%H%M%S')
-            except TypeError:
-                xbmc.log('[script.ivueguide] strptime error with this date: %s' % dateString, xbmc.LOGDEBUG)
-                t_tmp = datetime.datetime.fromtimestamp(time.mktime(time.strptime(dateString, '%Y%m%d%H%M%S')))
+            t_tmp = datetime.datetime(int(dateString[0:4]), int(dateString[4:6]), int(dateString[6:8]), int(dateString[8:10]), int(dateString[10:12]), int(dateString[12:14]))
             if offSign == '+':
                 t = t_tmp - td
             elif offSign == '-':
@@ -1075,30 +1096,8 @@ class XMLTVSource(Source):
                 t = t_tmp
 
             # get the local timezone offset in seconds
-            is_dst = time.daylight and time.localtime().tm_isdst > 0
-            utc_offset = - (time.altzone if is_dst else time.timezone)
-            td_local = datetime.timedelta(seconds=utc_offset)
+            return t + self._td_local
 
-            t = t + td_local
-
-            return t
-
-        else:
-            return None
-
-    def matchCustomStreamUrl(self, channel):
-        profilePath = translatePath(ADDON.getAddonInfo('profile'))
-        if not os.path.exists(profilePath):
-            os.makedirs(profilePath)
-        self.databasePath = os.path.join(profilePath, Database.SOURCE_DB)
-        self.conn = sqlite3.connect(self.databasePath, detect_types=sqlite3.PARSE_DECLTYPES)    	
-        c = self.conn.cursor()
-        c.execute("SELECT stream_url FROM custom_stream_url WHERE channel=?", [channel])
-        stream_url = c.fetchone()
-        c.close()
-
-        if stream_url:
-            return stream_url[0]
         else:
             return None
 
@@ -1108,42 +1107,16 @@ class XMLTVSource(Source):
             return r
 
     def parseXMLTV(self, context, f, size, logoFolder, progress_callback):
+        is_dst = time.daylight and time.localtime().tm_isdst > 0
+        utc_offset = - (time.altzone if is_dst else time.timezone)
+        self._td_local = datetime.timedelta(seconds=utc_offset)
         event, root = next(context)
         elements_parsed = 0
-        mysetup= []
-        savedChan = []
-        visible = True
-        self.xml = open(self.xmltvFile, 'rb').read().decode('utf-8')
-        curchannels = re.compile('<channel(.+?)</channel>', re.DOTALL).findall(self.xml)
-        curchannels = [self.searchXml(channel, 'id="', '">').replace("'", "").replace("&amp;","&") for channel in curchannels]
-        xmltvType = ADDON.getSetting('xmltv.type_select')
-        if xmltvType == '':
-            xmltvType = 'IVUE (Default)'
-        elif xmltvType == 'Sub File':
-            xmltvType = ADDON.getSetting('sub.xmltv')
-        xmltvfile = xmltvType + '.ini'
-        inifile = translatePath('special://profile/addon_data/'+ADDONID+'/resources/guide_setups/%s' % xmltvfile)
-        if os.path.exists(inifile):
-            ini = open(inifile, "rb")
-            readini = ini.readlines()
-            for line in readini:
-                try:
-                    ch = line.split(' , Visible')[0]
-                    isviz = line.split('Visible = ')[1].split(' , Position')[0]
-                    pos = int(line.split('Position = ')[1])
-                except:
-                    ch = line.decode().split(' , Visible')[0]
-                    isviz = line.decode().split('Visible = ')[1].split(' , Position')[0]
-                    pos = int(line.decode().split('Position = ')[1])
-                if ch in curchannels:
-                    mysetup.append([ch,isviz,pos])
-            savedChan = [i[0] for i in mysetup if i[0] in curchannels]
+        visible = True        
         weight = -1
-        if len(mysetup) > 0:
-            weight = len(mysetup)
 
         category_count = {}
-        
+        logo_cache = {}
         for event, elem in context:
             
             if event == "end":
@@ -1162,7 +1135,7 @@ class XMLTVSource(Source):
                     except: pass
   
                     if not description:
-                        description = strings(NO_DESCRIPTION)
+                        description = strings(30000)
                     if date_tag is not None:
                         date = date_tag
                     season = None
@@ -1181,8 +1154,8 @@ class XMLTVSource(Source):
                             else:
                                 category_count[txt] = 1
                             category_list.append(txt)
+                            
                     categories = ', '.join(category_list)
-
                     episode_num = elem.findtext("episode-num")
 
                     for genre in category:
@@ -1208,14 +1181,12 @@ class XMLTVSource(Source):
                                     season = ""
 
                         elif str.find(episode_num.lower(), "season") != -1 and episode_num != "Season ,Episode ":
-                            pattern = re.compile(r"Season\s(\d+).*?Episode\s+(\d+).*",re.I|re.U)
-                            match = re.search(pattern,episode_num)
+                            match = RE_SEASON_EPISODE_TEXT.search(episode_num)
                             if match:
                                 season = int(match.group(1))
                                 episode = int(match.group(2))
                         else:
-                            pattern = re.compile(r"S([0-9]+)E([0-9]+)",re.I|re.U)
-                            match = re.search(pattern,episode_num)
+                            match = RE_SXXEXX.search(episode_num)
                             if match:
                                 season = int(match.group(1))
                                 episode = int(match.group(2))
@@ -1224,53 +1195,37 @@ class XMLTVSource(Source):
                                      self.parseXMLTVDate(elem.get('stop')), description.replace('&amp;','&'), categories, imageSmall=icon,
                                      season = season, episode = episode, is_movie = is_movie, date = date, language= language)
 
-
                 elif elem.tag == "channel":
                     
                     cid = elem.get("id").replace("'", "")  # Make ID safe to use as ' can cause crashes!
-                    if cid in savedChan:
-                        ind = savedChan.index(cid)
-                        visible = mysetup[ind][1]
-                        curweight = str(ind)
-                    else:
-                        weight += 1
-                        curweight = weight
-                    title = elem.findtext("display-name").replace('UK: ', '').replace('USA/CA: ', '').replace('USA: ', '').replace('CA: ', '').replace('INT: ', '').replace('ENT: ','').replace('UK:', '').replace('USA/CA:', '').replace('USA:', '').replace('CA:', '').replace('INT:', '').replace('ENT:','').replace('NZ : ','').replace('CA : ','').replace('AU : ','').replace('NZ : ','').replace('UK : ','').replace('USA : ','')
-                    
-                    
-                    try:logotitle = title.split(' - ')[0].replace('(','').replace(')','')
-                    except: logotitle = title.replace('(','').replace(')','')
-                    ivuelogos = os.path.join(logoFolder, logotitle + '.png')
-                    ivuelogos1 = os.path.join(logoFolder, logotitle.title() + '.png')
-                    ivuelogos2 = os.path.join(logoFolder, logotitle.upper() + '.png')
-                    ivuelogos3 = os.path.join(logoFolder, logotitle.lower() + '.png')
+
+                    weight += 1
+                    curweight = weight
+                    title = RE_PREFIX_CLEAN.sub('', elem.findtext("display-name") or "")
+                    logotitle = title.split(' - ')[0].replace('(', '').replace(')', '')
                     logo = None
                     if logoFolder:
-                        if xbmcvfs.exists(ivuelogos):
-                            logo = ivuelogos
-                        elif xbmcvfs.exists(ivuelogos1):
-                            logo = ivuelogos1
-                        elif xbmcvfs.exists(ivuelogos2):
-                            logo = ivuelogos2
-                        elif xbmcvfs.exists(ivuelogos3):
-                            logo = ivuelogos3
+                        if logotitle in logo_cache:
+                            logo = logo_cache[logotitle]
                         else:
+                            for variant in (logotitle, logotitle.title(), logotitle.upper(), logotitle.lower()):
+                                candidate = os.path.join(logoFolder, variant + '.png')
+                                if xbmcvfs.exists(candidate):
+                                    logo = candidate
+                                    break
+                            logo_cache[logotitle] = logo
+                        if logo is None:
                             iconElement = elem.find("icon")
-                            if iconElement is not None: 
+                            if iconElement is not None:
                                 logo = iconElement.get("src")
                     else:
                         iconElement = elem.find("icon")
-                        if iconElement is not None: 
+                        if iconElement is not None:
                             logo = iconElement.get("src")
                         else:
-                            logoFile = os.path.join(logoFolder, title + '.png')
-                            logo = logoFile #.replace(' ', '%20')
-
-                    streamElement = self.matchCustomStreamUrl(cid)#elem.find("stream")
-                    streamUrl = None
-                    if streamElement is not None:
-                        streamUrl = str(streamElement)
-                                             
+                            logo = os.path.join(logoFolder, title + '.png')
+                    
+                    streamUrl = None                                             
                     result = Channel(cid, title, logo, streamUrl, visible, curweight)
 
                 if result:
@@ -1310,8 +1265,6 @@ class FileWrapper(object):
     def tell(self):
         return self.bytesRead
 
-        
-        
         
 class FileFetcher(object):
     INTERVAL_ALWAYS = 0
@@ -1380,7 +1333,7 @@ class FileFetcher(object):
                     return self.FETCH_ERROR
 
             except Exception as e:
-                utils.notify(ADDONID, str(e))
+                ivue_dialog.notify(ADDONID, str(e))
                 return self.FETCH_ERROR
         return retVal
 

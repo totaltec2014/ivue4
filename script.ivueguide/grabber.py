@@ -23,13 +23,13 @@ from itertools import count as _iter_count
 
 import html as _html
 from concurrent.futures import ThreadPoolExecutor
+from utils import local_strings as strings
+import ivue_dialog
 
 _EPG_SESSION = requests.Session()
 _EPG_ADAPTER = requests.adapters.HTTPAdapter(pool_connections=24, pool_maxsize=24)
 _EPG_SESSION.mount("https://", _EPG_ADAPTER)
 _EPG_SESSION.mount("http://", _EPG_ADAPTER)
-
-translatePath = xbmcvfs.translatePath
 
 pyver = sys.version_info[0]
 prnum = ""
@@ -43,7 +43,7 @@ myAddon = 'script.ivueguide'
 addonid = xbmcaddon.Addon(myAddon)
 dialog = xbmcgui.Dialog()
 pdialog = xbmcgui.DialogProgressBG()
-
+translatePath = xbmcvfs.translatePath
 userpath = translatePath(addonid.getAddonInfo('Profile'))
 savepath = os.path.join(userpath, 'resources', 'xml_config')
 userxml = os.path.join(userpath, 'freeview.xml')
@@ -223,6 +223,8 @@ _CLEAN_NAME_ALIASES = {
     "virgin media three": "Virgin Media Three", "virgin media four": "Virgin Media Four", "tg4": "TG4",
 }
 
+_EPG_PROG_STATE = {"channels": 0, "start": 25.0, "span": 21.0, "lock": threading.Lock()}
+
 
 def _normalize_bbc1_lon(name):
     n = re.sub(r"\s+", " ", (name or "")).strip()
@@ -349,14 +351,24 @@ def uk_listsings(name, mydict={}, ids=[], progress_callback=None):
                 desc = program.get('sy') or "No Information available"
                 title = program['t'].replace('?', '')
 
+                img_urls = []
+                # 1. Try all widescreen 16-9/640 images first
                 if program.get("programmeuuid"):
-                    progimage = f"{img_base}/{program['programmeuuid']}/16-9/640"
-                elif program.get("seasonuuid"):
-                    progimage = f"{img_base}/{program['seasonuuid']}/cover"
-                elif program.get("seriesuuid"):
-                    progimage = f"{img_base}/{program['seriesuuid']}/cover"
-                else:
-                    progimage = ''
+                    img_urls.append(f"{img_base}/{program['programmeuuid']}/16-9/640")
+                if program.get("seasonuuid"):
+                    img_urls.append(f"{img_base}/{program['seasonuuid']}/16-9/640")
+                if program.get("seriesuuid"):
+                    img_urls.append(f"{img_base}/{program['seriesuuid']}/16-9/640")
+
+                # 2. Only check /cover images if no 16-9/640 image was available
+                if program.get("programmeuuid"):
+                    img_urls.append(f"{img_base}/{program['programmeuuid']}/cover")
+                if program.get("seasonuuid"):
+                    img_urls.append(f"{img_base}/{program['seasonuuid']}/cover")
+                if program.get("seriesuuid"):
+                    img_urls.append(f"{img_base}/{program['seriesuuid']}/cover")
+
+                progimage = '|'.join(img_urls)
 
                 season = program.get("seasonnumber", "")
                 episode = program.get("episodenumber", "")
@@ -375,25 +387,64 @@ def uk_listsings(name, mydict={}, ids=[], progress_callback=None):
     programs = []
     append = programs.append
 
-    for _, startt, endt, desc, progimg, cid, title, season, episode, genre, subgenre in queues:
+    # Group events per channel to fill any off-air / missing schedule gaps seamlessly
+    by_cid = {}
+    cid_order = []
+    for row in queues:
+        cid = row[5]
+        if cid not in by_cid:
+            by_cid[cid] = []
+            cid_order.append(cid)
+        by_cid[cid].append(row)
+
+    MAX_GAP = datetime.timedelta(hours=6)
+
+    def _emit_gap(xmlid, g_start, g_end):
+        cur = g_start
+        while cur < g_end:
+            nxt = min(g_end, cur + MAX_GAP)
+            s_str = cur.strftime('%Y%m%d%H%M%S')
+            e_str = nxt.strftime('%Y%m%d%H%M%S')
+            append(f'\t<programme start="{s_str} {timeoffset}" stop="{e_str} {timeoffset}" channel="{xmlid}">\n')
+            append('\t\t<title lang="en">Off Air / No Information</title>\n')
+            append('\t\t<desc lang="en">No programme information available for this time slot.</desc>\n')
+            append('\t</programme>\n')
+            cur = nxt
+
+    for cid in cid_order:
         info = mydict.get(cid)
         if not info:
             continue
         xmlid = info.get('xml_id')
-        append(f'\t<programme start="{startt} {timeoffset}" stop="{endt} {timeoffset}" channel="{xmlid}">\n')
-        append(f'\t\t<title lang="en">{_fast_xml_text(title)}</title>\n')
-        append(f'\t\t<desc lang="en">{_fast_xml_text(desc)}</desc>\n')
-        if progimg:
-            append(f'\t\t<icon src="{_fast_xml_attr(progimg)}"/>\n')
-        if genre:
-            append(f'\t\t<category lang="en">{genre}</category>\n')
-        if subgenre:
-            append(f'\t\t<category lang="en">{subgenre}</category>\n')
-        if season != '' and episode != '':
-            append(f'\t\t<episode-num system="onscreen">S{season}E{episode}</episode-num>\n')
-        elif episode != '':
-            append(f'\t\t<episode-num system="onscreen">S0E{episode}</episode-num>\n')
-        append('\t</programme>\n')
+        prev_end_dt = None
+
+        for _, startt, endt, desc, progimg, _, title, season, episode, genre, subgenre in by_cid[cid]:
+            try:
+                cur_start_dt = datetime.datetime.strptime(startt, '%Y%m%d%H%M%S')
+                cur_end_dt = datetime.datetime.strptime(endt, '%Y%m%d%H%M%S')
+            except Exception:
+                cur_start_dt = cur_end_dt = None
+
+            if prev_end_dt and cur_start_dt and (cur_start_dt - prev_end_dt).total_seconds() > 60:
+                _emit_gap(xmlid, prev_end_dt, cur_start_dt)
+
+            append(f'\t<programme start="{startt} {timeoffset}" stop="{endt} {timeoffset}" channel="{xmlid}">\n')
+            append(f'\t\t<title lang="en">{_fast_xml_text(title)}</title>\n')
+            append(f'\t\t<desc lang="en">{_fast_xml_text(desc)}</desc>\n')
+            if progimg:
+                append(f'\t\t<icon src="{_fast_xml_attr(progimg)}"/>\n')
+            if genre:
+                append(f'\t\t<category lang="en">{genre}</category>\n')
+            if subgenre:
+                append(f'\t\t<category lang="en">{subgenre}</category>\n')
+            if season != '' and episode != '':
+                append(f'\t\t<episode-num system="onscreen">S{season}E{episode}</episode-num>\n')
+            elif episode != '':
+                append(f'\t\t<episode-num system="onscreen">S0E{episode}</episode-num>\n')
+            append('\t</programme>\n')
+
+            if cur_end_dt and (prev_end_dt is None or cur_end_dt > prev_end_dt):
+                prev_end_dt = cur_end_dt
 
     return programs
 
@@ -408,8 +459,9 @@ def xml_config(xml=None, iv=None, channel_list=None, progress_callback=None):
         if isinstance(channels[d], dict):
             total += len(channels[d])
     if total == 0:
-        dialog.ok('iVue', 'No channales found. Please select what channels you want in ivue settings')
         return 'Fetch Failed'
+    _EPG_PROG_STATE["channels"] = total
+    
     grabcount = 0
     if xml is None:
         try:
@@ -445,14 +497,14 @@ def xml_config(xml=None, iv=None, channel_list=None, progress_callback=None):
             if len(scraped) > 0:
                 grabcount += 1
     except Exception as e:
-        dialog.ok('iVue XML Error', str(e))
+        ivue_dialog.ok(strings(30107), str(e))
         grabcount = 0
 
     if progress_callback:
         progress_callback(48, "Writing XML...")
     else:
         try:
-            dp.update(98, "Writing XML\nPlease Wait")
+            dp.update(98, strings(30116))
         except Exception:
             pass
 
@@ -473,7 +525,6 @@ def xml_config(xml=None, iv=None, channel_list=None, progress_callback=None):
     if grabcount > 0:
         return 'Fetch OK'
     else:
-        dialog.ok('iVue', 'Problem making xml please check your internet. If your connection is ok there maybe a problem with iVue XML Grab. Please try again, if problem occurs contact team iVue')
         try:
             os.remove(userxml)
         except:
@@ -498,7 +549,7 @@ _escape_map = {
 if sys.version[:3] == "1.5":
     _escape = re.compile(r"[&<>\"\x80-\xff]+")
 else:
-    _escape = re.compile(eval(r'u"[&<>\"\u0080-\uffff]+"'))
+    _escape = re.compile(r"[&<>\"\x80-\uffff]+")
 
 
 def _encode(s, encoding):
@@ -587,10 +638,11 @@ def fetch_parallel(urls_to_load, uk=False, progress_callback=None):
     global dp
     if not progress_callback:
         dp = xbmcgui.DialogProgress()
-        dp.create('Grabbing EPG', "Please Wait")
+        dp.create(strings(30107), strings(30121))
     total = max(1, len(urls_to_load))
     result = Queue.Queue()
-    counter = _iter_count(1)
+    done_box = [0]
+    prog_lock = threading.Lock()
 
     def _worker(item):
         if not progress_callback and dp.iscanceled():
@@ -606,13 +658,17 @@ def fetch_parallel(urls_to_load, uk=False, progress_callback=None):
             result.put(data)
         except Exception:
             pass
-        step = next(counter)
-        if progress_callback:
-            pct = 10.0 + (36.0 * step / total)
-            progress_callback(pct, "Grabbing EPG (%d/%d)..." % (step, total))
-        else:
-            pct = int(90.0 * step / total)
-            dp.update(pct, "Grabbing EPG\nPlease Wait")
+        with prog_lock:
+            done_box[0] += 1
+            step = done_box[0]
+            if progress_callback:
+                ch_total = _EPG_PROG_STATE["channels"] or total
+                ch_done = min(ch_total, max(1, int(round(ch_total * step / total))))
+                pct = _EPG_PROG_STATE["start"] + (_EPG_PROG_STATE["span"] * step / total)
+                progress_callback(pct, f"Grabbing EPG ({ch_done}/{ch_total})...")
+            else:
+                pct = int(90.0 * step / total)
+                dp.update(pct, strings(30121))
 
     with ThreadPoolExecutor(max_workers=20) as ex:
         list(ex.map(_worker, urls_to_load))
@@ -620,7 +676,7 @@ def fetch_parallel(urls_to_load, uk=False, progress_callback=None):
     if progress_callback:
         progress_callback(46, "Writing XML...")
     else:
-        dp.update(92, "Writing XML\nPlease Wait")
+        dp.update(92, strings(30116))
     return result
 
 
@@ -716,7 +772,7 @@ def update_uk_listsings(auto=False, progress_callback=None):
         msg = f"Could not read channels from:\n{GITHUB_FREEVIEW_URL}"
         xbmc.log(f"[iVue] {msg}", xbmc.LOGERROR)
         if not auto:
-            dialog.ok('iVue', msg)
+            ivue_dialog.ok('iVue', msg)
         return {}
 
     logo_items = []
@@ -744,9 +800,22 @@ def update_uk_listsings(auto=False, progress_callback=None):
             'cat': cat or 'Other',
         })
 
-    if logo_items and logo_builder is not None:
+    try:
+        os.makedirs(logos_dir, exist_ok=True)
+        existing_lower = {f.lower(): f for f in os.listdir(logos_dir)}
+    except Exception:
+        existing_lower = {}
+
+    needs_logos = any(
+        f"{sanitize_fn(it['final_clean'])}.png".lower() not in existing_lower
+        for it in logo_items
+    )
+
+    if needs_logos and logo_builder is not None:
+        _EPG_PROG_STATE["start"] = 25.0
+        _EPG_PROG_STATE["span"] = 21.0
         if progress_callback:
-            progress_callback(6, "Building missing logos...")
+            progress_callback(5, "Building missing logos...")
         try:
             logo_builder.run(
                 preloaded_items=logo_items,
@@ -755,19 +824,18 @@ def update_uk_listsings(auto=False, progress_callback=None):
                 progress_callback=progress_callback,
             )
         except TypeError:
-            try:
-                logo_builder.run(
-                    preloaded_items=logo_items,
-                    background=False,
-                    skip_existing=True,
-                )
-            except Exception as e:
-                xbmc.log(f"[iVue] Logo build failed: {e}", xbmc.LOGERROR)
+            logo_builder.run(preloaded_items=logo_items, background=False, skip_existing=True)
         except Exception as e:
             xbmc.log(f"[iVue] Logo build failed: {e}", xbmc.LOGERROR)
+        if progress_callback:
+            progress_callback(25, "Preparing EPG...")
+    else:
+        _EPG_PROG_STATE["start"] = 3.0
+        _EPG_PROG_STATE["span"] = 43.0
+        if progress_callback:
+            progress_callback(3, "Preparing EPG...")
 
     try:
-        os.makedirs(logos_dir, exist_ok=True)
         existing_lower = {f.lower(): f for f in os.listdir(logos_dir)}
     except Exception:
         existing_lower = {}
@@ -799,7 +867,7 @@ def update_uk_listsings(auto=False, progress_callback=None):
     if auto:
         return online_channels
     else:
-        dialog.ok('iVue', f'{len(new_data)} channels updated.')
+        ivue_dialog.ok(strings(30107), strings(30122, len(new_data)))
         return online_channels
 
 

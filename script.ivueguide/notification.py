@@ -27,8 +27,9 @@ import xbmc
 import xbmcgui
 import xbmcaddon
 import source as src
+import ivue_dialog
 
-from strings import *
+from utils import local_strings as strings
 
 ADDONID = 'script.ivueguide'
 ADDON = xbmcaddon.Addon(ADDONID)
@@ -60,20 +61,32 @@ class Notification(object):
 
         name = self.createAlarmClockName(programTitle, startTime)
 
-        description = strings(NOTIFICATION_5_MINS, channelTitle)
-        xbmc.executebuiltin('AlarmClock(%s-5mins,Notification(%s,%s,10000,%s),%d,True)' %
-            (name, programTitle, description, self.icon, timeToNotification - 5))
+        # Alarm 1: 5-minute warning toast (now uses ivue_dialog.py instead of Kodi's built-in Notification)
+        if timeToNotification >= 5:
+            description = strings(30200, channelTitle)
+            notify_path = os.path.join(HOME, 'ivue_dialog.py')
+            notify_args = '%s,%s,%s' % (
+                programTitle.replace(',', ' '),
+                description.replace(',', ' '),
+                self.icon
+            )
+            xbmc.executebuiltin(
+                'AlarmClock(%s-5mins,RunScript(%s,%s),%d,True)' %
+                (name, notify_path, notify_args, timeToNotification - 5)
+            )
 
-        path = os.path.join(HOME, 'playPlanner.py')
-        description = strings(NOTIFICATION_NOW, channelTitle)
+        # Alarm 2: "Starting now" Yes/No prompt (unchanged — runs plannerplay.py)
+        path = os.path.join(HOME, 'plannerplay.py')
+        description = strings(30201, channelTitle)
 
-        value  =       programTitle 
+        value  =       programTitle
         value += ',' + str(channelTitle)
         value += ',' + str(channelId)
         value += ',' + description
 
         xbmc.executebuiltin('AlarmClock(%s-now,RunScript(%s,%s),%d,True)' %
                             (name, path, value, timeToNotification))
+
 
     def _unscheduleNotification(self, programTitle, startTime):
         name = self.createAlarmClockName(programTitle, startTime)
@@ -93,7 +106,7 @@ if __name__ == '__main__':
     database = src.Database()
 
     def onNotificationsCleared():
-        xbmcgui.Dialog().ok(strings(CLEAR_NOTIFICATIONS), strings(DONE))
+        ivue_dialog.ok(strings(30108), strings(30105))
 
     def onInitialized(success):
         if success:

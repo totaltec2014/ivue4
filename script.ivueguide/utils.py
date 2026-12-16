@@ -25,15 +25,15 @@ import xbmc, xbmcgui, xbmcaddon, xbmcplugin ,re, base64
 import datetime
 import time
 import shutil
-translatePath = xbmcvfs.translatePath
-addonID = 'script.ivueguide'
+import ivue_dialog
 
+addonID = 'script.ivueguide'
 addon = xbmcaddon.Addon(addonID)
 execute = xbmc.executebuiltin
-dialog = xbmcgui.Dialog() 
 HOME = addon.getAddonInfo('path')
 RESOURCES = os.path.join(HOME, 'resources')
 mapkeyxml = os.path.join(HOME, RESOURCES, 'Default')
+translatePath = xbmcvfs.translatePath
 logoPath = translatePath('special://profile/addon_data/'+addonID+'/logos')
 fullPath = translatePath('special://profile/addon_data/'+addonID)
 
@@ -58,6 +58,13 @@ KEY_CONTEXT_MENU = 117
 KEY_HOME = 159
 KEY_ESC = 61467
 
+
+def local_strings(id, replacements = None):
+    string = addon.getLocalizedString(id)
+    if replacements is not None:
+        return string % replacements
+    else:
+        return string
 
 def notify(addonId, message, timeShown=5000):
     addon = xbmcaddon.Addon(addonId)
@@ -143,49 +150,55 @@ def Log_Viewer():
     xbmc_log_path = os.path.join(log_path, 'kodi.log')
     if os.path.exists(xbmc_log_path)==True: Text_Boxes('Kodi Log', xbmc_log_path)
     
-    xbmc_log_path = os.path.join(log_path, 'xbmc.log')
-    if os.path.exists(xbmc_log_path)==True: Text_Boxes('xbmc Log', xbmc_log_path)
     
-    xbmc_log_path = os.path.join(log_path, 'tvmc.log')
-    if os.path.exists(xbmc_log_path)==True: Text_Boxes('tvmc Log', xbmc_log_path)    
+def Text_Boxes(heading, anounce):
+    try:
+        with open(anounce, 'r', encoding='utf-8-sig', errors='replace') as f:
+            lines = f.readlines()
+        formatted = []
+        for line in lines:
+            clean = line.rstrip('\r\n').replace('[', '(').replace(']', ')')
+            low = clean.lower()
+            if ' error ' in low or 'traceback' in low or 'exception' in low:
+                formatted.append('[COLOR FFFF5555]%s[/COLOR]' % clean)
+            elif ' warning ' in low:
+                formatted.append('[COLOR FFFEA800]%s[/COLOR]' % clean)
+            else:
+                formatted.append(clean)
+        text = '\n'.join(formatted)
+    except Exception:
+        text = str(anounce)
 
-    xbmc_log_path = os.path.join(log_path, 'fmc.log')
-    if os.path.exists(xbmc_log_path)==True: Text_Boxes('fmc Log', xbmc_log_path)
-
-    xbmc_log_path = os.path.join(log_path, 'smc.log')
-    if os.path.exists(xbmc_log_path)==True: Text_Boxes('smc Log', xbmc_log_path)
-    
-def Text_Boxes(heading,anounce):
-  class TextBox():
-    WINDOW=10147
-    CONTROL_LABEL=1
-    CONTROL_TEXTBOX=5
-    def __init__(self,*args,**kwargs):
-      xbmc.executebuiltin("ActivateWindow(%d)" % (self.WINDOW, ))
-      self.win=xbmcgui.Window(self.WINDOW)
-      xbmc.sleep(500)
-      self.setControls()
-    def setControls(self):
-      self.win.getControl(self.CONTROL_LABEL).setLabel(heading)
-      try: f=open(anounce, 'rb'); text=f.read()
-      except: text=anounce
-      self.win.getControl(self.CONTROL_TEXTBOX).setText(str(text))
-      return
-  TextBox()
+    ivue_dialog.textbox(heading, text)
   
   
-
 class ActionGrabber(xbmcgui.WindowXMLDialog):
     TIMEOUT = 6
 
+    LABELS = {
+        'cat_keymap': 'Channels Category Key',
+        'pcategory_keymap': 'Programme Category Key',
+        'search_keymap': 'Program Search Key',
+        'iplayer_keymap': 'BBC iPlayer Key',
+        'itv_keymap': 'ITV Player Key',
+        'catchup_keymap': 'Catch Up TV Key',
+    }
+
     def __new__(cls, type):
         file_name = 'keymap.xml'
-
         return super(ActionGrabber, cls).__new__(cls, file_name, HOME, "Default")
 
     def __init__(self, type):
+        super(ActionGrabber, self).__init__()
         self.type = type
         self.key = None
+
+    def onInit(self):
+        title = self.LABELS.get(self.type, 'Keymap Setup')
+        self.getControl(401).setLabel('[B]%s[/B]' % title)
+        self.getControl(402).setText(
+            '[B]Press the remote key you want to assign\nto this shortcut.[/B]'
+        )
 
     def onAction(self, action):
         code = action.getId()
@@ -204,13 +217,13 @@ class ActionGrabber(xbmcgui.WindowXMLDialog):
         _dialog.doModal()
         key = _dialog.key
         if not key == addon.getSetting(type):
-            dialog.ok('Team iVue', 'KEYMAP SUCCESSFUL, Please run iVue and check its working')
+            ivue_dialog.ok(local_strings(30107), local_strings(30111))
         addon.setSetting(type, key)
         del _dialog
         
 
 def SoftReset(silent=None):	
-    clearFiles = ["guides.ini", "addons.ini", "program.db","program_category.ini"]
+    clearFiles = ["addons.ini"]
     keepFiles = ["settings.xml"]
     for root, dirs, files in os.walk(fullPath,topdown=True):
 	    dirs[:] = [d for d in dirs if d not in ['skins']]
@@ -219,65 +232,49 @@ def SoftReset(silent=None):
 			    try:
 				    os.remove(os.path.join(root,name))
 			    except:
-				    dialog.ok('Soft Reset', 'Error Removing ' + str(name) + ' [COLOR yellow]Thank you for using Soft Reset[/COLOR]')
+				    ivue_dialog.ok(local_strings(30107), local_strings(30112, "guide.xml"))
 				    pass
 		    elif name in clearFiles:
 			    try:
 				    os.remove(os.path.join(root,name))
 			    except:
-				    dialog.ok('Soft Reset', 'Error Removing ' + str(name) + ' [COLOR yellow]Thank you for using Soft Reset[/COLOR]')
+				    ivue_dialog.ok(local_strings(30107), local_strings(30112, "Addons.ini"))
 				    pass
 		    else:
 			    continue
     if not silent:
-	    dialog.ok('Ivue guide Soft reset', 'Please restart for the changes to take effect. [COLOR yellow]Thank you for using Soft Reset[/COLOR]')
+	    ivue_dialog.ok(local_strings(30107), local_strings(30005))
 
 
 def HardReset():
     try:
 	    shutil.rmtree(fullPath,ignore_errors=True, onerror=None)
 	    if not os.path.exists(fullPath):
-		    dialog.ok('Ivue guide Hard reset', 'Please restart for the changes to take effect. [COLOR yellow]Thank you for using Hard Reset[/COLOR]')
+		    ivue_dialog.ok(local_strings(30107), local_strings(30006))
 	    else:
-		    dialog.ok('Ivue guide Hard reset', 'Failed to remove some files. [COLOR yellow]Please try again[/COLOR]')
+		    ivue_dialog.ok(local_strings(30107), local_strings(30109))
     except:				   
-	    dialog.ok('Ivue guide Hard reset', 'Failed to remove some files. [COLOR yellow]Please try again[/COLOR]')
+	    ivue_dialog.ok(local_strings(30107),  local_strings(30109))
 
-
-
-def addons2():			
-    for root, dirs, files in os.walk(fullPath,topdown=True):
-	    dirs[:] = [d for d in dirs]
-	    for name in files:
-		    if "addons2.ini" in name:
-			    try:
-				    os.remove(os.path.join(root,name))
-				    if not os.path.exists(os.path.join(root,name)):
-				        dialog.ok('iVue %s Reset' % name, 'Please restart for the changes to take effect. [COLOR yellow]Thank you for using iVue Reset[/COLOR]')     
-			    except:				   
-				    dialog.ok('iVue %s Reset' % name, 'Error Removing ' + str(name)+ ' [COLOR yellow]Thank you for using iVue Reset[/COLOR]')
 
 
 def purgeDB():			
-    for root, dirs, files in os.walk(fullPath,topdown=True):
-	    dirs[:] = [d for d in dirs]
-	    for name in files:
-		    if "master.db" in name:
-			    try:
-				    os.remove(os.path.join(root,name))
-				    if not os.path.exists(os.path.join(root,name)):
-				        dialog.ok('iVue %s Reset' % name, 'Please restart for the changes to take effect. [COLOR yellow]Thank you for using iVue Reset[/COLOR]')             
-			    except:				   
-				    dialog.ok('iVue %s Reset' % name, 'Error Removing ' + str(name)+ ' [COLOR yellow]Thank you for using iVue Reset[/COLOR]')
+    
+    try:
+	    os.remove(os.path.join(fullPath,'master.db'))
+	    if not os.path.exists(os.path.join(fullPath,'master.db')):
+	        ivue_dialog.ok(local_strings(30107), local_strings(30007))             
+    except:				   
+	    ivue_dialog.ok(local_strings(30107), local_strings(30112, "database"))
 
 def WipeLogos():
     try:
 	    shutil.rmtree(logoPath,ignore_errors=True, onerror=None)
 	    if not os.path.exists(logoPath):
 		    SoftReset(silent=True)
-		    dialog.ok('iVue Guide Logo Reset', 'Please restart for the changes to take effect. [COLOR yellow]Thank you for using iVue Reset[/COLOR]')     
+		    ivue_dialog.ok(local_strings(30107), local_strings(30007))     
     except:				   
-	    dialog.ok('iVue Guide Reset', 'Error Removing Logos. [COLOR yellow]Thank you for using iVue Reset[/COLOR]')
+	    ivue_dialog.ok(local_strings(30107), local_strings(30110))
 
 
 		

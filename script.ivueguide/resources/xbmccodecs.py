@@ -2,9 +2,9 @@ import xbmc, xbmcvfs
 import xbmcgui, os
 import json
 import utils
+import ivue_dialog
 translatePath = xbmcvfs.translatePath
-databasePath = translatePath('special://profile/Database')
-addons27 = os.path.join(databasePath, 'Addons27.db')
+
 
 jsonGetCodec = '{"jsonrpc":"2.0", "method":"Settings.GetSettingValue", "params":{"setting":"videoplayer.usemediacodec"}, "id":1}'
 jsonSetCodec = '{"jsonrpc":"2.0", "method":"Settings.SetSettingValue", "params":{"setting":"videoplayer.usemediacodec", "value":%s},"id":1}'
@@ -17,28 +17,28 @@ jsonSetSurfaceCodec = '{"jsonrpc":"2.0", "method":"Settings.SetSettingValue", "p
 surfaceCodec = json.loads(xbmc.executeJSONRPC(jsonGetSurfaceCodec))["result"]["value"]
 
 if codec == False:
-    media = 'Media Codec:  [COLOR red]Disabled[/COLOR]'
+    media = utils.local_strings(30010)
 else: 
-    media = 'Media Codec:  [COLOR lime]Enabled[/COLOR]'
+    media =utils.local_strings(30011)
 
 if surfaceCodec == False:
-    surfacemedia = 'Media Codec Surface:  [COLOR red]Disabled[/COLOR]'
+    surfacemedia = utils.local_strings(30012)
 else: 
-    surfacemedia = 'Media Codec Surface:  [COLOR lime]Enabled[/COLOR]'
+    surfacemedia = utils.local_strings(30013)
 
 def setSurfaceCodec():
     if surfaceCodec == False:
         xbmc.executeJSONRPC(jsonSetSurfaceCodec % "true")
-        utils.dialog.ok('iVue', "Media Codec (Surface) Enabled Please restart ivue for changes to take affect")
+        ivue_dialog.ok(utils.local_strings(30107), utils.local_strings(30016))
     else:
         xbmc.executeJSONRPC(jsonSetSurfaceCodec  % "false")
-        utils.dialog.ok('iVue', "Media Codec (Surface) Disabled Please restart ivue for changes to take affect")
+        ivue_dialog.ok(utils.local_strings(30107), utils.local_strings(30017))
 
 def setCodec():
     if codec == False:
         xbmc.executeJSONRPC(jsonSetCodec % "true")
-        utils.dialog.ok('iVue', "Media Codec Enabled Please restart ivue for changes to take affect")
+        ivue_dialog.ok(utils.local_strings(30107), utils.local_strings(30014))
     else:
         xbmc.executeJSONRPC(jsonSetCodec  % "false")
-        utils.dialog.ok('iVue', "Media Codec Disabled Please restart ivue for changes to take affect")
+        ivue_dialog.ok(utils.local_strings(30107), utils.local_strings(30015))
 

@@ -6,10 +6,8 @@
 
     <requires>
         <import addon="xbmc.python" version="3.0.1"/>
-        <import addon="script.module.simplejson" version="2.0.10"/>
-        <import addon="script.module.beautifulsoup4"/>
-        <import addon="script.module.requests"/>
-        <import addon="script.module.pil"/>
+        <import addon="script.module.requests" version="2.31.0"/>
+        <import addon="script.module.pil" version="5.1.0"/>
     </requires>
 
     <extension point="xbmc.python.script" library="addon.py"/>
@@ -40,7 +38,7 @@
         <platform>all</platform>
         <license>GPL-2.0-or-later</license>
         <source>https://github.com/totaltec2014/ivue4</source>
-        <news>Updated add-on metadata and EPG description for Kodi repository submission.</news>
+        <news>Version 21.0.0: Updated EPG description, Kodi compatibility and maintenance improvements.</news>
 
         <assets>
             <icon>icon.png</icon>

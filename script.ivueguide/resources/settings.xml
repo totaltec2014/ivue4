@@ -96,13 +96,13 @@
                     <constraints>
                         <options>
                             <option label="30129">0</option>
-                            <option label="31004">1</option>
-                            <option label="31005">2</option>
-                            <option label="31006">3</option>
-                            <option label="31007">4</option>
-                            <option label="31008">5</option>
-                            <option label="31009">6</option>
-                            <option label="31011">7</option>
+                            <option label="30133">1</option>
+                            <option label="30134">2</option>
+                            <option label="30135">3</option>
+                            <option label="30136">4</option>
+                            <option label="30137">5</option>
+                            <option label="30138">6</option>
+                            <option label="30139">7</option>
                         </options>
                     </constraints>
                     <control type="list" format="integer" />
@@ -110,6 +110,18 @@
             </group>
             <group id="3" label="32047">
                 <setting id="autostart" type="boolean" label="32048">
+                    <level>0</level>
+                    <default>false</default>
+                    <control type="toggle" />
+                </setting>
+                <setting id="notifications.enabled" type="boolean" label="30149">
+                    <level>0</level>
+                    <default>false</default>
+                    <control type="toggle" />
+                </setting>
+            </group>
+            <group id="4" label="30153">
+                <setting id="disclaimer_accepted" type="boolean" label="30154">
                     <level>0</level>
                     <default>false</default>
                     <control type="toggle" />
@@ -200,11 +212,6 @@
                         </options>
                     </constraints>
                     <control type="list" format="string" />
-                </setting>
-                <setting id="osd.epg" type="boolean" label="32020">
-                    <level>0</level>
-                    <default>true</default>
-                    <control type="toggle" />
                 </setting>
                 <setting id="enable.osd" type="boolean" label="30118">
                     <level>0</level>
