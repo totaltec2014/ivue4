@@ -622,7 +622,8 @@ class TVGuide(xbmcgui.WindowXML):
         currentFocus = self.focusPoint
         try:
             controlInFocus = self.getFocus()
-            if controlInFocus in [elem.control for elem in self.controlAndProgramList]:
+            focus_id = controlInFocus.getId() if controlInFocus else None
+            if focus_id and any(elem.control.getId() == focus_id for elem in self.controlAndProgramList):
                 (left, top) = controlInFocus.getPosition()
                 currentFocus = Point()
                 currentFocus.x = left + (controlInFocus.getWidth() / 2)
@@ -1544,7 +1545,7 @@ class TVGuide(xbmcgui.WindowXML):
                              strings(30002))
         if self.database.updateInProgress or self._needsFreshGrab():
             self._showControl(self.C_MAIN_LOADING)
-        self.setFocusId(self.C_MAIN_LOADING_CANCEL)
+            self.setFocusId(self.C_MAIN_LOADING_CANCEL)
 
 
         # remove existing controls
@@ -2001,7 +2002,7 @@ class TVGuide(xbmcgui.WindowXML):
                 pass
             control.setPosition(int(self._secondsToXposition(timeDelta.seconds)), y)
 
-        if not self.player.isPlaying() and timeDelta.days == 0 and 1800 < timeDelta.seconds < 7200:
+        if not self.player.isPlaying() and timeDelta.days == 0 and 1800 <= timeDelta.seconds <= 1805:
             self.viewStartDate = datetime.datetime.today()
             self.viewStartDate -= datetime.timedelta(
                 minutes=self.viewStartDate.minute % 30,
