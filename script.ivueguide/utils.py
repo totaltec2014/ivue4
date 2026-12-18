@@ -198,7 +198,7 @@ class ActionGrabber(xbmcgui.WindowXMLDialog):
 
     def onInit(self):
         title = self.LABELS.get(self.type, 'Keymap Setup')
-        self.getControl(401).setLabel('[B]%s[/B]' % title)
+        self.getControl(1).setLabel('[B]%s[/B]' % title)
         self.getControl(402).setText(
             '[B]Press the remote key you want to assign\nto this shortcut.[/B]'
         )
