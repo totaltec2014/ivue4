@@ -220,11 +220,14 @@ def check_addon(stream_url):
         return True
 
     xbmc.executebuiltin("InstallAddon(%s)" % addon_id)
+    monitor = xbmc.Monitor()
     for _ in range(40):
-        xbmc.sleep(500)
+        if monitor.waitForAbort(0.5):
+            return False
         if xbmc.getCondVisibility("System.HasAddon(%s)" % addon_id):
             return True
     return False
+
 
 
 
@@ -422,8 +425,7 @@ class TVGuide(xbmcgui.WindowXML):
         
     def _warmCache(self):
         def _worker():
-            time.sleep(0.4)
-            if self.isClosing or not self.database:
+            if xbmc.Monitor().waitForAbort(0.4) or self.isClosing or not self.database:
                 return
             try:
                 channels = self.database.getChannelList()
@@ -431,7 +433,7 @@ class TVGuide(xbmcgui.WindowXML):
                     if self.isClosing:
                         break
                     if ch.logo:
-                        xbmcvfs.exists(ch.logo)
+                        _ = xbmcvfs.exists(ch.logo)
             except Exception:
                 pass
 
@@ -875,7 +877,7 @@ class TVGuide(xbmcgui.WindowXML):
     def playByNum(self, num):
         digit = int(num) - 58
         osd_mode = (self.mode != MODE_EPG)
-        if ADDON.getSettingBool('direct.channel.input'):
+        if ADDON.getSettings().getBool('direct.channel.input'):
             self._bufferDirectDigit(digit, osd_mode=osd_mode)
             return
 
@@ -1671,23 +1673,22 @@ class TVGuide(xbmcgui.WindowXML):
 
         for channel in channelsWithoutPrograms:
             idx = channels.index(channel)
+            no_info = strings(30019)
 
             control = xbmcgui.ControlButton(
                 int(self.epgView.left),
                 int(self.epgView.top + self.epgView.cellHeight * idx),
                 int((self.epgView.right - self.epgView.left)) - 3,
                 int(self.epgView.cellHeight) - 2,
-                'Sorry there is no information available',
+                no_info,
                 font=programme_font,
                 noFocusTexture='tvguide-program-grey.png',
                 focusTexture='tvguide-program-grey-focus.png'
             )
 
-            program = src.Program(channel,
-                                  'Sorry there is no information available', None,
-                                  None, None, None)
-            self.controlAndProgramList.append(ControlAndProgram(control,
-                    program))
+            program = src.Program(channel, no_info, None, None, None, None)
+            self.controlAndProgramList.append(ControlAndProgram(control, program))
+
 
         # add program controls
         if focusFunction is None:

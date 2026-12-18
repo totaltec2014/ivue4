@@ -383,8 +383,8 @@ def uk_listsings(name, mydict={}, ids=[], progress_callback=None):
 
         for _, startt, endt, desc, progimg, _, title, season, episode, genre, subgenre in by_cid[cid]:
             try:
-                cur_start_dt = datetime.datetime.strptime(startt, '%Y%m%d%H%M%S')
-                cur_end_dt = datetime.datetime.strptime(endt, '%Y%m%d%H%M%S')
+                cur_start_dt = datetime.datetime(*(time.strptime(startt, '%Y%m%d%H%M%S')[:6]))
+                cur_end_dt = datetime.datetime(*(time.strptime(endt, '%Y%m%d%H%M%S')[:6]))
             except Exception:
                 cur_start_dt = cur_end_dt = None
 
@@ -834,10 +834,9 @@ def update_uk_listings(auto=False, progress_callback=None):
         return online_channels
 
 
-if prnum == 'grab':
-    online_chans = update_uk_listings(auto=True)
-    try:
-        file = open(userxml, 'w+', encoding='utf-8')
-    except:
-        file = open(userxml, 'w')
-    xml_config(file, channel_list=online_chans)
+if __name__ == '__main__':
+    prnum = sys.argv[1] if len(sys.argv) > 1 else ""
+    if prnum == 'grab':
+        online_chans = update_uk_listings(auto=True)
+        xml_config(channel_list=online_chans)
+

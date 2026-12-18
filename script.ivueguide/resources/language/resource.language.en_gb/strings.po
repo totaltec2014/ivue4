@@ -88,6 +88,10 @@ msgctxt "#30018"
 msgid "Direct channel number entry (skip keypad dialog)"
 msgstr ""
 
+msgctxt "#30019"
+msgid "Sorry there is no information available"
+msgstr ""
+
 msgctxt "#30100"
 msgid "Oops, sorry about that!"
 msgstr ""

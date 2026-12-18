@@ -466,7 +466,11 @@ def _clear_toast():
 def notify(heading, message, icon="", time=4000, sound=False):
     heading_txt = "[B]%s[/B]" % str(heading or "iVue")
     msg_txt = str(message or "")
-    icon_path = str(icon) if icon else os.path.join(HOME, "icon.png")
+    icon_path = str(icon) if icon else os.path.join(ADDON_PATH, "icon.png")
+    skin = _get_skin_dir("custom_yesno.xml")
+    panel_tex = os.path.join(ADDON_PATH, "resources", "skins", skin, "media", "notify_panel.png")
+    if not os.path.exists(panel_tex):
+        panel_tex = os.path.join(ADDON_PATH, "resources", "skins", "Default", "media", "notify_panel.png")
 
     try:
         win_id = xbmcgui.getCurrentWindowDialogId()
@@ -485,7 +489,6 @@ def notify(heading, message, icon="", time=4000, sound=False):
         )
         return
 
-    # Reuse existing toast controls on the same window for zero-flicker updates
     existing_win = _TOAST_STATE.get("win")
     existing_ctrls = _TOAST_STATE.get("controls") or []
     if existing_win is win and len(existing_ctrls) == 4 and _TOAST_STATE.get("icon") == icon_path:
@@ -518,7 +521,7 @@ def notify(heading, message, icon="", time=4000, sound=False):
             card_y,
             card_w,
             card_h,
-            os.path.join(MEDIA, "notify_panel.png"),
+            panel_tex,
         )
         icon_ctrl = xbmcgui.ControlImage(
             card_x + 14,
@@ -569,11 +572,11 @@ def notify(heading, message, icon="", time=4000, sound=False):
         )
 
 
-        
 if __name__ == "__main__":
     import sys
     heading = sys.argv[1] if len(sys.argv) > 1 else "Programme Reminder"
     message = sys.argv[2] if len(sys.argv) > 2 else ""
     icon = sys.argv[3] if len(sys.argv) > 3 else ""
     notify(heading, message, icon=icon, time=5000)
-    xbmc.sleep(5200)
+    xbmc.Monitor().waitForAbort(5.2)
+

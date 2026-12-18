@@ -2,7 +2,6 @@
 """Background service startup for iVue TV Guide."""
 
 import os
-import sys
 import xbmc
 import xbmcaddon
 import xbmcgui
@@ -14,8 +13,6 @@ ADDON_ID = "script.ivueguide"
 def run():
     addon = xbmcaddon.Addon(ADDON_ID)
     addon_path = addon.getAddonInfo("path")
-    if addon_path not in sys.path:
-        sys.path.insert(0, addon_path)
 
     translate_path = xbmcvfs.translatePath
     skin = addon.getSetting("skin")
@@ -29,10 +26,7 @@ def run():
         pass
 
     if str(addon.getSetting("autostart")).lower() == "true":
-        try:
-            from resources.lib import launcher
-        except ImportError:
-            import launcher
+        from resources.lib import launcher
         win = xbmcgui.Window(10000)
         if win.getProperty("ivue.guide.running") != "true":
             monitor = xbmc.Monitor()

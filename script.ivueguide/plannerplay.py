@@ -43,10 +43,12 @@ def askUser():
         win.setProperty('ivue.reminder.play', payload)
 
         if win.getProperty('ivue.guide.running') == 'true':
+            monitor = xbmc.Monitor()
             attempts = 0
             while not xbmc.getCondVisibility('Window.IsActive(script-tvguide-main.xml)') and attempts < 6:
                 xbmc.executebuiltin('Action(Back)')
-                xbmc.sleep(200)
+                if monitor.waitForAbort(0.2):
+                    break
                 attempts += 1
         else:
             xbmc.executebuiltin('RunScript(%s)' % ADDONID)
