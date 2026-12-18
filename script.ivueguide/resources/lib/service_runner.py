@@ -29,7 +29,10 @@ def run():
         pass
 
     if str(addon.getSetting("autostart")).lower() == "true":
-        import gui
+        try:
+            from resources.lib import launcher
+        except ImportError:
+            import launcher
         win = xbmcgui.Window(10000)
         if win.getProperty("ivue.guide.running") != "true":
             monitor = xbmc.Monitor()
@@ -37,9 +40,7 @@ def run():
                 if monitor.waitForAbort(0.05):
                     break
             if not monitor.abortRequested() and win.getProperty("ivue.guide.running") != "true":
-                w = gui.TVGuide()
-                w.doModal()
-                del w
+                launcher.run()
         return
 
     import notification
@@ -59,7 +60,7 @@ def run():
             self.database.close(None)
 
     try:
-        if addon.getSetting("notifications.enabled") == "true":
+        if addon.getSetting("sync.notifications") == "true":
             Service()
     except source.SourceNotConfiguredException:
         pass

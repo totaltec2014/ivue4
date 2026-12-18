@@ -225,16 +225,16 @@
 			</control>
 		</control>
 
-		<!-- ==================== EPG PROGRAMME ROWS LIST (Primary Focus Control 1002) ==================== -->
+
 		<control type="list" id="1002">
 			<posx>0</posx>
 			<posy>319</posy>
 			<width>1280</width>
 			<height>400</height>
-			<onup>1010</onup>
+			<onup>9000</onup>
 			<ondown>1002</ondown>
-			<onleft>1002</onleft>
-			<onright>1002</onright>
+			<onleft>9000</onleft>
+			<onright>9000</onright>
 			<viewtype label="list">list</viewtype>
 			<orientation>vertical</orientation>
 			<pagecontrol>-</pagecontrol>
@@ -461,8 +461,7 @@
 			</focusedlayout>
 		</control>
 
-		<!-- ==================== TOP-RIGHT PILL CAPSULE (Placed after list 1002 in focus order) ==================== -->
-		<control type="grouplist">
+		<control type="grouplist" id="9000">
 			<right>10</right>
 			<posy>-7</posy>
 			<width>620</width>
@@ -470,6 +469,7 @@
 			<orientation>horizontal</orientation>
 			<align>right</align>
 			<itemgap>0</itemgap>
+
 
 			<!-- Rounded Left Cap -->
 			<control type="image">
@@ -516,6 +516,21 @@
 				<texturefocus>pill_mid.png</texturefocus>
 				<texturenofocus>pill_mid.png</texturenofocus>
 			</control>
+			
+			<control type="button" id="1011">
+				<description>Back to Guide Button</description>
+				<posx>0</posx>
+				<posy>19</posy>
+				<width>21</width>
+				<height>21</height>
+				<ondown>1002</ondown>
+				<onleft>9000</onleft>
+				<onright>1002</onright>
+				<texturefocus colordiffuse="FF12A0C7">powericon.png</texturefocus>
+				<texturenofocus colordiffuse="ffffffff">powericon.png</texturenofocus>
+				<onclick>Back</onclick>
+			</control>
+				
 			
 			
 			

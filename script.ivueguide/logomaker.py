@@ -613,53 +613,10 @@ def scale_logo(logo, max_w, max_h, fast_cf=False):
 
 
 
-def normalize_bbc1_lon(name):
-    n = re.sub(r"\s+", " ", (name or "")).strip()
-    n = re.sub(r"(?i)^bbc\s*(?:one|1)\s*lon(?:don)?(?=\s|$|hd|uhd|\+1)", "BBC One", n)
-    return re.sub(r"(?i)^bbc\s*one(?=(?:hd|uhd|\+1))", "BBC One ", n).strip()
 
 def _to_ascii_english(text):
     norm = unicodedata.normalize("NFKD", text or "")
     return "".join(ch for ch in norm if not unicodedata.combining(ch)).encode("ascii", "ignore").decode("ascii")
-
-
-def clean_channel_title(raw):
-    s = _to_ascii_english(re.sub(r"\s+", " ", (raw or "")).strip())
-    m_suf = re.search(r"(\s*(?:UHD|HD|\+1))+$", s, re.IGNORECASE)
-    suf = (" " + " ".join(re.findall(r"UHD|HD|\+1", m_suf.group(0).upper()))) if m_suf else ""
-    if m_suf:
-        s = s[:m_suf.start()].strip()
-    if re.match(r"^stv(?:\s+(?!\+1\b)[a-z]+)*$", s, re.IGNORECASE):
-        s = "STV"
-    low = s.lower()
-    if low in SLUG_ALIASES:
-        slug = SLUG_ALIASES[low]
-        special = {
-            "itvbe": "ITVBe", "5star": "5STAR", "5usa": "5 USA", "5action": "5ACTION",
-            "5select": "5SELECT", "5drama": "5DRAMA", "4seven": "4seven",
-            "rte-one": "RTE One", "rte2": "RTE2", "rte-two": "RTE2", "rtejr": "RTE jr", "rte-news": "RTE News",
-            "tg4": "TG4", "cula4": "Cula4", "pop": "POP", "pop-max": "POP Max",
-            "u-and-dave": "U&Dave", "u-and-dave-ja-vu": "U&Dave Ja Vu",
-            "u-and-w": "U&W", "u-and-drama": "U&Drama",
-            "u-and-yesterday": "U&Yesterday", "u-and-eden": "U&Eden",
-            "great-movies": "GREAT! Movies", "great-action": "GREAT! Action", "great-mystery": "GREAT! Mystery",
-            "great-romance": "GREAT! Romance", "great-christmas": "GREAT! Christmas", "great-tv": "GREAT! TV",
-            "talking-pictures-tv": "Talking Pictures TV", "dmax": "DMAX", "hgtv": "HGTV",
-            "clubland-tv": "Clubland TV", "now-70s": "NOW 70s", "now-80s": "NOW 80s",
-            "now-90s": "NOW 90s", "now-rock": "NOW Rock", "gb-news": "GB News",
-        }
-        if slug in special:
-            return _to_ascii_english(normalize_bbc1_lon(f"{special[slug]}{suf}"))
-        words = ["BBC" if w == "bbc" else "ITV" if w == "itv" else w.capitalize()
-                 for w in slug.replace("-", " ").split()]
-        return _to_ascii_english(normalize_bbc1_lon(f"{' '.join(words)}{suf}"))
-
-
-    
-    s = re.sub(r"([a-z])([A-Z])", r"\1 \2", s)
-    s = re.sub(r"^BBC([A-Za-z])", r"BBC \1", s, flags=re.IGNORECASE)
-    return _to_ascii_english(normalize_bbc1_lon(re.sub(r"\s+", " ", f"{s}{suf}").strip()))
-    
 
 
 def skip_github(clean_name, short_name, sg=None):
@@ -667,10 +624,6 @@ def skip_github(clean_name, short_name, sg=None):
     if re.search(r"\bbbc\s*(?:news|alba|parl(?:iament)?)\b", comb):
         return False
     return bool(re.search(r"(?:^|[^a-z])(?:bbc|cbbc|cbeebies)", comb))
-
-
-
-
 
 
 def load_github_tree_paths():
@@ -757,12 +710,10 @@ def run(preloaded_items=None, background=False, ini_paths=None, skip_existing=Tr
     pbg = None
     try:
         os.makedirs(OUTPUT_DIR, exist_ok=True)
-        missing_file = os.path.join(OUTPUT_DIR, "_missing.txt")
-        known_missing = set()
-        if skip_existing and os.path.exists(missing_file):
+        old_missing = os.path.join(OUTPUT_DIR, "_missing.txt")
+        if os.path.exists(old_missing):
             try:
-                with open(missing_file, "r", encoding="utf-8") as mf:
-                    known_missing = {line.strip() for line in mf if line.strip()}
+                os.remove(old_missing)
             except Exception:
                 pass
 
@@ -772,7 +723,7 @@ def run(preloaded_items=None, background=False, ini_paths=None, skip_existing=Tr
                 pending_items = []
                 for it in preloaded_items:
                     fn = sanitize_filename(it["final_clean"])
-                    if fn and f"{fn}.png" not in existing_files and fn not in known_missing:
+                    if fn and f"{fn}.png" not in existing_files:
                         pending_items.append(it)
             else:
                 pending_items = preloaded_items
@@ -873,25 +824,11 @@ def run(preloaded_items=None, background=False, ini_paths=None, skip_existing=Tr
                         cpu_futs.append(cpu_ex.submit(render_worker, *res))
                 for cf in as_completed(cpu_futs):
                     cf.result()
-
-            existing_after = set(os.listdir(OUTPUT_DIR))
-            newly_missing = []
-            for ch in channels:
-                _, _, clean_nm, _, _, _, _, _ = ch
-                fn = sanitize_filename(clean_nm)
-                if fn and f"{fn}.png" not in existing_after and fn not in known_missing:
-                    newly_missing.append(fn)
-            if newly_missing:
-                try:
-                    with open(missing_file, "a", encoding="utf-8") as mf:
-                        for nm in newly_missing:
-                            mf.write(nm + "\n")
-                except Exception:
-                    pass
     finally:
         if pbg is not None:
             try:
                 pbg.close()
             except Exception:
                 pass
+
 

@@ -210,44 +210,7 @@ except:
 
 ############### CLEAN SKY NAMING HELPERS ####################
 
-_CLEAN_NAME_ALIASES = {
-    "itv1": "ITV1", "itv 1": "ITV1", "itv2": "ITV2", "itv 2": "ITV2",
-    "itv3": "ITV3", "itv 3": "ITV3", "itv4": "ITV4", "itv 4": "ITV4",
-    "itvbe": "ITVBe", "itv quiz": "ITV Quiz", "stv": "STV", "utv": "UTV",
-    "channel 4": "Channel 4", "more4": "More4", "more 4": "More4",
-    "film4": "Film4", "film 4": "Film4", "e4": "E4", "e4 extra": "E4 Extra", "4seven": "4seven",
-    "channel 5": "Channel 5", "5star": "5STAR", "5usa": "5 USA", "5action": "5ACTION", "5select": "5SELECT",
-    "sky arts": "Sky Arts", "sky news": "Sky News", "sky mix": "Sky Mix",
-    "rte one": "RTE One", "rte2": "RTE2", "RTE Two": "RTE2", "rtejr": "RTE jr", "rte news": "RTE News",
-    "virgin media one": "Virgin Media One", "virgin media two": "Virgin Media Two",
-    "virgin media three": "Virgin Media Three", "virgin media four": "Virgin Media Four", "tg4": "TG4",
-}
-
 _EPG_PROG_STATE = {"channels": 0, "start": 25.0, "span": 21.0, "lock": threading.Lock()}
-
-
-def _normalize_bbc1_lon(name):
-    n = re.sub(r"\s+", " ", (name or "")).strip()
-    n = re.sub(r"(?i)^bbc\s*(?:one|1)\s*lon(?:don)?(?=\s|$|hd|uhd|\+1)", "BBC One", n)
-    return re.sub(r"(?i)^bbc\s*one(?=(?:hd|uhd|\+1))", "BBC One ", n).strip()
-
-
-def _strip_hd_suffix(name):
-    return re.sub(r"\s*(?:UHD|HD)$", "", (name or "").strip(), flags=re.IGNORECASE).strip()
-
-
-def _clean_sky_title(raw):
-    s = re.sub(r"\s+", " ", (raw or "")).strip()
-    m_suf = re.search(r"(\s*(?:UHD|HD|\+1))+$", s, re.IGNORECASE)
-    suf = (" " + " ".join(re.findall(r"UHD|HD|\+1", m_suf.group(0).upper()))) if m_suf else ""
-    if m_suf:
-        s = s[:m_suf.start()].strip()
-    low = s.lower()
-    if low in _CLEAN_NAME_ALIASES:
-        return _normalize_bbc1_lon(f"{_CLEAN_NAME_ALIASES[low]}{suf}")
-    
-    s = re.sub(r"([a-z])([A-Z])", r"\1 \2", s)
-    return _normalize_bbc1_lon(re.sub(r"\s+", " ", f"{s}{suf}").strip())
 
 
 ############### CATEGORIES (CACHED - NO EXTRA URL CALLS) ####################
@@ -463,11 +426,11 @@ def xml_config(xml=None, iv=None, channel_list=None, progress_callback=None):
     _EPG_PROG_STATE["channels"] = total
     
     grabcount = 0
-    if xml is None:
-        try:
-            xml = open(userxml, 'w+', encoding='utf-8')
-        except:
-            xml = open(userxml, 'w+')
+    tmpxml = userxml + '.tmp'
+    try:
+        xml = open(tmpxml, 'w', encoding='utf-8')
+    except Exception:
+        xml = open(tmpxml, 'w')
     scraped = []
     xml.write('<?xml version="1.0" encoding="UTF-8"?>\n')
     xml.write('<tv>\n')
@@ -523,6 +486,7 @@ def xml_config(xml=None, iv=None, channel_list=None, progress_callback=None):
             pass
 
     if grabcount > 0:
+        os.replace(tmpxml, userxml)
         return 'Fetch OK'
     else:
         try:
@@ -755,14 +719,13 @@ def _extract_freeview_entries(source_data):
     return entries
 
 
-def update_uk_listsings(auto=False, progress_callback=None):
+def update_uk_listings(auto=False, progress_callback=None):
     if progress_callback:
         progress_callback(2, "Fetching channel list...")
 
     sec = 'uk channels'
     special_logos_base = "special://home/userdata/addon_data/script.ivueguide/logos"
 
-    clean_fn = logo_builder.clean_channel_title if logo_builder is not None else _clean_sky_title
     sanitize_fn = logo_builder.sanitize_filename if logo_builder is not None else (lambda n: re.sub(r'[\\/*?:"<>|]', "", n).strip())
     logos_dir = logo_builder.OUTPUT_DIR if logo_builder is not None else translatePath(special_logos_base)
 
@@ -782,7 +745,7 @@ def update_uk_listsings(auto=False, progress_callback=None):
             continue
         seen_sids.add(sid)
 
-        final_title = clean_fn(raw_name)
+        final_title = raw_name
         cands = [final_title] if final_title == raw_name else [final_title, raw_name]
         cf_url = "https://d2n0069hmnqmmx.cloudfront.net/epgdata/1.0/newchanlogos/10000/10000/skychb{}.png".format(sid)
 
@@ -872,7 +835,7 @@ def update_uk_listsings(auto=False, progress_callback=None):
 
 
 if prnum == 'grab':
-    online_chans = update_uk_listsings(auto=True)
+    online_chans = update_uk_listings(auto=True)
     try:
         file = open(userxml, 'w+', encoding='utf-8')
     except:

@@ -40,7 +40,7 @@ import ivue_dialog
 
 _IMG_SESSION = requests.Session()
 _VALID_IMG_CACHE = {}
-_IMG_EXECUTOR = ThreadPoolExecutor(max_workers=6)
+
 
 DEBUG = False
 MODE_EPG = 'EPG'
@@ -181,7 +181,10 @@ def _resolveProgramImageUrl(raw_urls, fallback='tvguide-logo-epg.png'):
 
     def _probe(u):
         try:
-            r = _IMG_SESSION.get(u, timeout=2.0, stream=True)
+            r = _IMG_SESSION.head(u, timeout=0.8, allow_redirects=True)
+            if r.status_code == 405:
+                r.close()
+                r = _IMG_SESSION.get(u, timeout=0.8, stream=True)
             ok = (r.status_code == 200)
             r.close()
             return u if ok else None
@@ -195,7 +198,8 @@ def _resolveProgramImageUrl(raw_urls, fallback='tvguide-logo-epg.png'):
     for group in (widescreen, covers):
         if not group:
             continue
-        results = list(_IMG_EXECUTOR.map(_probe, group))
+        with ThreadPoolExecutor(max_workers=min(2, len(group))) as ex:
+            results = list(ex.map(_probe, group))
         chosen = next((u for u in results if u), None)
         if chosen:
             break
@@ -205,6 +209,23 @@ def _resolveProgramImageUrl(raw_urls, fallback='tvguide-logo-epg.png'):
 
     _VALID_IMG_CACHE[raw_urls] = chosen
     return chosen
+
+
+def check_addon(stream_url):
+    if not stream_url or not stream_url.startswith("plugin://"):
+        return True
+
+    addon_id = stream_url.split("plugin://", 1)[1].split("/", 1)[0]
+    if not addon_id or xbmc.getCondVisibility("System.HasAddon(%s)" % addon_id):
+        return True
+
+    xbmc.executebuiltin("InstallAddon(%s)" % addon_id)
+    for _ in range(40):
+        xbmc.sleep(500)
+        if xbmc.getCondVisibility("System.HasAddon(%s)" % addon_id):
+            return True
+    return False
+
 
 
 def debug(s):
@@ -293,6 +314,11 @@ class TVGuide(xbmcgui.WindowXML):
         super(TVGuide, self).__init__()
         self.notification = None
         self.redrawingEPG = False
+        self._timebarTimer = None
+        self._activeDialog = None
+        self._exitMenuOpen = False
+        self._numBuffer = ''
+        self._numTimer = None
         self.isClosing = False
         self.controlAndProgramList = list()
         self.ignoreMissingControlIds = list()
@@ -320,7 +346,7 @@ class TVGuide(xbmcgui.WindowXML):
             datetime.timedelta(minutes=self.viewStartDate.minute % 30,
                                seconds=self.viewStartDate.second)
 
-        self.database = None
+        self.database = None        
         if not self._needsFreshGrab():
             try:
                 self.database = src.Database()
@@ -339,18 +365,44 @@ class TVGuide(xbmcgui.WindowXML):
             #if not self.isClosing:
                 #self.close()
             return None
-
+            
     def close(self):
         if not self.isClosing:
             self.isClosing = True
             xbmcgui.Window(10000).clearProperty('ivue.guide.running')
+            if self._timebarTimer:
+                self._timebarTimer.cancel()
+                self._timebarTimer = None
+            if self._numTimer:
+                self._numTimer.cancel()
+                self._numTimer = None
+
+            if self._activeDialog is not None:
+                try:
+                    self._activeDialog.close()
+                except Exception:
+                    pass
+                self._activeDialog = None
+
+            try:
+                ivue_dialog._clear_toast()
+            except Exception:
+                pass
+
+            try:
+                _IMG_SESSION.close()
+            except Exception:
+                pass
+
             if self.player.isPlaying():
                 if ADDON.getSetting('stop-stream') == "true":
                     self.player.stop()
+
             if self.database:
                 self.database.close(super(TVGuide, self).close)
             else:
-                super(TVGuide, self).close()          
+                super(TVGuide, self).close()
+
 
     def _needsFreshGrab(self):
         xml_path = os.path.join(PROFILE, 'freeview.xml')
@@ -367,6 +419,24 @@ class TVGuide(xbmcgui.WindowXML):
         max_age = intervals.get(interval, 0)
         age = time.time() - os.path.getmtime(xml_path)
         return age >= max_age
+        
+    def _warmCache(self):
+        def _worker():
+            time.sleep(0.4)
+            if self.isClosing or not self.database:
+                return
+            try:
+                channels = self.database.getChannelList()
+                for ch in channels[:24]:
+                    if self.isClosing:
+                        break
+                    if ch.logo:
+                        xbmcvfs.exists(ch.logo)
+            except Exception:
+                pass
+
+        threading.Thread(target=_worker, daemon=True).start()
+
         
     def _drawTimeHeader(self, startTime):
         self.setControlLabel(self.C_MAIN_DATE, utils.formatDate(self.viewStartDate, False, False))
@@ -395,8 +465,7 @@ class TVGuide(xbmcgui.WindowXML):
             progressControl = self.getControl(self.C_MAIN_LOADING_PROGRESS)
             if progressControl:
                 progressControl.setPercent(1)
-            self.setControlLabel(self.C_MAIN_LOADING_TIME_LEFT,
-                                 strings(30004))
+            self.setControlLabel(self.C_MAIN_LOADING_TIME_LEFT, strings(30004))
             self.setFocusId(self.C_MAIN_LOADING_CANCEL)
         else:
             self._hideControl(self.C_MAIN_MOUSE_CONTROLS, self.C_MAIN_OSD, self.C_MAIN_LOADING)
@@ -411,21 +480,18 @@ class TVGuide(xbmcgui.WindowXML):
         if control:
             (left, top) = control.getPosition()
             self.focusPoint.x = left
-
             self.epgView.left = left
             self.epgView.top = top
             self.epgView.right = left + control.getWidth()
             self.epgView.bottom = top + control.getHeight()
             self.epgView.width = control.getWidth()
-            self.epgView.cellHeight = control.getHeight() \
-                / CHANNELS_PER_PAGE
+            self.epgView.cellHeight = control.getHeight() / CHANNELS_PER_PAGE
             self.focusPoint.y = top
 
         self._drawTimeHeader(self.viewStartDate)
-
         if self.database and self.database.conn and not self.controlAndProgramList:
             self.onRedrawEPG(self.channelIdx, self.viewStartDate)
-
+            self.updateTimebar()
         elif self.database is None:
             try:
                 self.database = src.Database()
@@ -434,10 +500,9 @@ class TVGuide(xbmcgui.WindowXML):
                 self.close()
                 return
             self.database.setCategory(self.category)
-            self.database.initialize(self.onSourceInitialized,
-                    self.isSourceInitializationCancelled)
+            self.database.initialize(self.onSourceInitialized, self.isSourceInitializationCancelled)
 
-        self.updateTimebar()
+
 
         
     def onAction(self, action):
@@ -459,14 +524,17 @@ class TVGuide(xbmcgui.WindowXML):
             self._channelDown()
 
         elif action.getId() in [ACTION_GESTURE_SWIPE_UP, REMOTE_0]:
-            if self.lastPlayed:
+            if action.getId() == REMOTE_0 and self._numBuffer:
+                self.playByNum(action.getId())
+            elif self.lastPlayed:
                 channel = self.lastPlayed
                 program = self.database.getCurrentProgram(channel)
                 self.osdProgram = program
                 self.play(program)
 
         elif action.getId() in [ACTION_GESTURE_SWIPE_RIGHT, REMOTE_1, REMOTE_2, REMOTE_3, REMOTE_4, REMOTE_5, REMOTE_6, REMOTE_7, REMOTE_8, REMOTE_9]:
-            self.playByNumOSD(action.getId())
+            self.playByNum(action.getId())
+
 
         elif not self.osdEnabled:
             pass  # skip the rest of the actions
@@ -498,14 +566,16 @@ class TVGuide(xbmcgui.WindowXML):
             self.onRedrawEPG(self.channelIdx, self.viewStartDate)
 
         elif action.getId() == REMOTE_0:
-            if self.lastPlayed:
+            if self._numBuffer:
+                self.playByNum(action.getId())
+            elif self.lastPlayed:
                 channel = self.lastPlayed
                 program = self.database.getCurrentProgram(channel)
                 self.osdProgram = program
                 self.play(program)
 
         elif action.getId() in [REMOTE_1, REMOTE_2, REMOTE_3, REMOTE_4, REMOTE_5, REMOTE_6, REMOTE_7, REMOTE_8, REMOTE_9]:
-            self.playByNumOSD(action.getId())
+            self.playByNum(action.getId())
 
         elif action.getId() in [ACTION_SELECT_ITEM, ACTION_PLAY, ACTION_MOUSE_LEFT_CLICK]:
             if self.play(self.osdProgram):
@@ -585,13 +655,13 @@ class TVGuide(xbmcgui.WindowXML):
         elif action.getId() != 0 and action.getId() == CUSTOM_CATCHUP:
             xbmc.executebuiltin('RunAddon(plugin.video.catchuptvandmore)')
             
+        elif action.getId() == KEY_ESC or action.getButtonCode() == KEY_ESC:
+            self.close()
+            return
+
         elif action.getId() in [ACTION_PARENT_DIR, KEY_NAV_BACK]:
             if not xbmcgui.Window(10000).getProperty('ivue.reminder.play'):
                 self._skinexitMenu(programInfo)
-
-        elif action.getId() == ACTION_PREVIOUS_MENU and action.getButtonCode() == KEY_ESC:
-            self.close()
-            return
             
         elif action.getId() == ACTION_MOUSE_MOVE:
             self._showControl(self.C_MAIN_MOUSE_CONTROLS)
@@ -636,10 +706,13 @@ class TVGuide(xbmcgui.WindowXML):
             self.playByNum(action.getId())
 
         elif action.getId() == REMOTE_0:
-            if self.lastPlayed:
+            if self._numBuffer:
+                self.playByNum(action.getId())
+            elif self.lastPlayed:
                 channel = self.lastPlayed
                 program = self.database.getCurrentProgram(channel)
                 self.play(program)
+
         else:
             xbmc.log('[script.ivueguide] Unhandled ActionId: '
                      + str(action.getId()), xbmc.LOGDEBUG)
@@ -713,8 +786,9 @@ class TVGuide(xbmcgui.WindowXML):
                 else:
                     try:self.notification.removeNotification(program)
                     except:pass
-                    playChannel = True 
-               
+                    playChannel = True
+            else:
+                playChannel = True 
         if playChannel:
             result = self.streamingService.detectStream(program.channel)
             
@@ -727,87 +801,104 @@ class TVGuide(xbmcgui.WindowXML):
                     if label.lower() == program.channel.title.lower():
                         stream = url
                         break
+                if not check_addon(stream):
+                    return
                 self.playChannel(program.channel, stream, program)
 
 
-    def playByNum(self, num):
-        default = int(num) - 58
-        validInput = self.database.getChannelList(onlyVisible=True,all=True)
-        chanNum = ivue_dialog.numeric(0,"Channel Number", str(default))
-
-        if chanNum:
-            if int(chanNum) -1 < int(len(validInput)) and int(chanNum) !=0:
-                getNum = int(chanNum) -1
-                for chan in range(0,1200,8):
-                    if int(chanNum ) == chan and chan !=0:
-                        self.focusPoint.y = self.epgView.top + self.epgView.cellHeight*7
-                        getNum = int(chanNum) -8
-                    if int(chanNum ) == (chan +1):
-                        self.focusPoint.y = self.epgView.top
-                        getNum = int(chanNum) -1
-                    elif int(chanNum ) == (chan +2):
-                        self.focusPoint.y = self.epgView.top + self.epgView.cellHeight*1
-                        getNum = int(chanNum) -2
-                    elif int(chanNum) == (chan +3):
-                        self.focusPoint.y = self.epgView.top + self.epgView.cellHeight*2
-                        getNum = int(chanNum) -3
-                    elif int(chanNum) == (chan +4):
-                        self.focusPoint.y = self.epgView.top + self.epgView.cellHeight*3
-                        getNum = int(chanNum) -4
-                    elif int(chanNum) == (chan +5):
-                        self.focusPoint.y = self.epgView.top + self.epgView.cellHeight*4
-                        getNum = int(chanNum) -5
-                    elif int(chanNum) == (chan +6):
-                        self.focusPoint.y = self.epgView.top + self.epgView.cellHeight*5
-                        getNum = int(chanNum) -6
-                    elif int(chanNum) == (chan +7):
-                        self.focusPoint.y = self.epgView.top + self.epgView.cellHeight*6
-                        getNum = int(chanNum) -7
-
-                self.onRedrawEPG(getNum, self.viewStartDate)
-                try:
-                    controlInFocus = self.getFocus()
-                except:
-                    controlInFocus = None
-                program = self._getProgramFromControl(controlInFocus)
-                if program is not None:
-                    self.play(program, demand=False)
-            else:
-                xbmc.executebuiltin('Notification([B]%s[/B], invalid channel, %s)' % (chanNum,ICON))
-
-
-    def playByNumOSD(self, num):
-        default = int(num) - 58
-        validInput = self.database.getChannelList(onlyVisible=True,all=True)
-        chanNum = ivue_dialog.numeric(0,"Channel Number", str(default))
-
-        if chanNum:
-            if int(chanNum) -1 < int(len(validInput)) and int(chanNum) !=0:
-                self.osdChannel = self.database.getChannel(int(chanNum) -1)
+    def _tuneChannelNumber(self, chanNum, osd_mode=False):
+        if not chanNum:
+            return
+        globalList = self.database.getGlobalChannelList()
+        idx = int(chanNum) - 1
+        if 0 <= idx < len(globalList):
+            if osd_mode:
+                self.osdChannel = globalList[idx]
                 self.osdProgram = self.database.getCurrentProgram(self.osdChannel)
                 self._showOsd()
                 self.osdActive = True
-
                 if self.osdProgram is not None:
                     self.play(self.osdProgram, demand=False)
+                return
+
+            target_channel = globalList[idx]
+            catList = self.database.getChannelList()
+            if target_channel in catList:
+                local_idx = catList.index(target_channel)
             else:
-                xbmc.executebuiltin('Notification([B]%s[/B], invalid channel, %s)' % (chanNum,ICON))
+                self.category = 'All Channels'
+                ADDON.setSetting('category', 'All Channels')
+                self.setControlLabel(self.C_MAIN_CAT_LABEL, 'All Channels')
+                self.database.setCategory('All Channels')
+                local_idx = idx
+
+            page_start = (local_idx // CHANNELS_PER_PAGE) * CHANNELS_PER_PAGE
+            row_offset = local_idx % CHANNELS_PER_PAGE
+            self.focusPoint.y = self.epgView.top + self.epgView.cellHeight * row_offset
+
+            self.onRedrawEPG(page_start, self.viewStartDate)
+            try:
+                controlInFocus = self.getFocus()
+            except Exception:
+                controlInFocus = None
+            program = self._getProgramFromControl(controlInFocus)
+            if program is not None:
+                self.play(program, demand=False)
+        else:
+            ivue_dialog.notify(chanNum, 'Invalid channel')
+
+    def _bufferDirectDigit(self, digit, osd_mode=False):
+        if self._numTimer:
+            self._numTimer.cancel()
+            self._numTimer = None
+
+        if len(self._numBuffer) < 4:
+            self._numBuffer += str(digit)
+
+        ivue_dialog.notify('Channel', '[B]%s[/B]' % self._numBuffer, time=1600)
+
+        def _commit():
+            code = self._numBuffer
+            self._numBuffer = ''
+            self._numTimer = None
+            try:
+                ivue_dialog._clear_toast()
+            except Exception:
+                pass
+            if not self.isClosing:
+                self._tuneChannelNumber(code, osd_mode=osd_mode)
+
+        self._numTimer = threading.Timer(1.4, _commit)
+        self._numTimer.daemon = True
+        self._numTimer.start()
+
+    def playByNum(self, num):
+        digit = int(num) - 58
+        osd_mode = (self.mode != MODE_EPG)
+        if ADDON.getSettingBool('direct.channel.input'):
+            self._bufferDirectDigit(digit, osd_mode=osd_mode)
+            return
+
+        chanNum = ivue_dialog.numeric(0, "Channel Number", str(digit))
+        if chanNum:
+            self._tuneChannelNumber(chanNum, osd_mode=osd_mode)
 
 
     def _showContextMenu(self, program):
+        if self._activeDialog is not None or self.isClosing:
+            return
         self.set_playing()
         self._hideControl(self.C_MAIN_MOUSE_CONTROLS)
-        d = PopupMenu(self.database, program,
-                      not program.notificationScheduled)
-        d.doModal()
-        buttonClicked = d.buttonClicked
-        action = d.action
-        del d
+        d = PopupMenu(self.database, program, not program.notificationScheduled)
+        self._activeDialog = d
+        try:
+            d.doModal()
+            buttonClicked = d.buttonClicked
+        finally:
+            self._activeDialog = None
+            del d
 
-        if action == KEY_NAV_BACK:
-            self.focus_lastchan()
-
-        elif buttonClicked == 30011:
+        if buttonClicked == 30011:
             xbmc.executebuiltin('RunAddon(plugin.video.iplayerwww)')
 
         elif buttonClicked == 30012:
@@ -819,25 +910,35 @@ class TVGuide(xbmcgui.WindowXML):
 
 
     def set_removeReminders(self, program):
-        title = 'REMINDER SET'
-        title2 = 'REMINDER REMOVED'
         if program.notificationScheduled:
-            xbmc.executebuiltin('Notification(%s, removed from planner, %s)' % (program.title, ICON))
+            ivue_dialog.notify(program.title, 'Removed from planner')
             self.notification.removeNotification(program)
             self.onRedrawEPG(self.channelIdx, self.viewStartDate)
             return program
         else:
-            xbmc.executebuiltin('Notification(%s, added to planner, %s)' % (program.title, ICON))
+            ivue_dialog.notify(program.title, 'Added to planner')
             self.notification.addNotification(program)
             self.onRedrawEPG(self.channelIdx, self.viewStartDate)
             return program
                         
 
     def _skinexitMenu(self, program):
+        if self._exitMenuOpen or self.isClosing:
+            return
+        self._exitMenuOpen = True
         d = ExitDialog()
-        d.doModal()
-        action = d.action
-        buttonClicked = d.buttonClicked
+        self._activeDialog = d
+        try:
+            d.doModal()
+            buttonClicked = d.buttonClicked
+        finally:
+            self._activeDialog = None
+            self._exitMenuOpen = False
+            del d
+
+        if self.isClosing:
+            return
+
         if buttonClicked == 2000:
             self.close()
         elif buttonClicked == 2001:
@@ -854,65 +955,67 @@ class TVGuide(xbmcgui.WindowXML):
             self._showToolsMenu(program)
         elif buttonClicked == 2007:
             self.player.stop()
-        
 
 
     def _showSchMenu(self, program):
         today = datetime.datetime.today()
-        for x in range(0, 1):
-           Day = today + datetime.timedelta(days=x)
-           now = Day.strftime(" %d %B ")
-        for x in range(0, 2):
-           Day = today + datetime.timedelta(days=x)
-           one = Day.strftime("Tomorrow %d %B %Y")
-        for x in range(0, 3):
-           Day = today + datetime.timedelta(days=x)
-           two = Day.strftime("%A %d %B %Y")
+        try:
+            limit = max(1, int(ADDON.getSetting('limit') or 3))
+        except Exception:
+            limit = 3
 
-        resp = ivue_dialog.select('[COLOR ffff7e14]iVue Schedule[/COLOR]', ['Today (%s)' % (now), '%s' % (one), '%s' % (two)])
-        if resp <0:
-            self._skinexitMenu(program)            
+        xml_path = os.path.join(PROFILE, 'freeview.xml')
+        if os.path.exists(xml_path):
+            grab_date = datetime.datetime.fromtimestamp(os.path.getmtime(xml_path)).date()
+            days_elapsed = max(0, (today.date() - grab_date).days)
+            remaining_days = max(1, limit - days_elapsed)
+        else:
+            remaining_days = limit
 
-        if resp == 0:
-            ADDON.setSetting('day','0')
-            self._showHourMenu('Today %s' % (now), program) 
-        if resp == 1:
-            ADDON.setSetting('day','1')
-            self._showHourMenu(one, program)
-        if resp == 2:
-            ADDON.setSetting('day','2')
-            self._showHourMenu(two, program)
+        day_labels = []
+        for offset in range(remaining_days):
+            day_dt = today + datetime.timedelta(days=offset)
+            if offset == 0:
+                day_labels.append('Today (%s)' % day_dt.strftime('%d %B'))
+            elif offset == 1:
+                day_labels.append(day_dt.strftime('Tomorrow %d %B %Y'))
+            else:
+                day_labels.append(day_dt.strftime('%A %d %B %Y'))
 
-    def _showHourMenu(self, title, program):
+        resp = ivue_dialog.select('[COLOR ffff7e14]iVue Schedule[/COLOR]', day_labels)
+        if resp < 0:
+            self._skinexitMenu(program)
+            return
+
+        ADDON.setSetting('day', str(resp))
+        self._showHourMenu(day_labels[resp], program, day_offset=resp)
+
+    def _showHourMenu(self, title, program, day_offset=None):
+        if day_offset is None:
+            try:
+                day_offset = int(ADDON.getSetting('day') or 0)
+            except Exception:
+                day_offset = 0
+
         Times = []
-        today = datetime.datetime.today().strftime(" %d %B ")
-        for i in range(00, 24):
-            if title == 'Today %s' %(today):
-                now = int(time.strftime("%H")) + 2
-                if i>now: 
-                    if i>9:
-                        conv = str('%s:00') % (i)
-                        Times.append(conv)
-                    else:
-                        conv = str('0%s:00') % (i)
-                        Times.append(conv)
-            else:              
-                if i>9:
-                    conv = str('%s:00') % (i)
-                    Times.append(conv)
-                else:
-                    conv = str('0%s:00') % (i)
-                    Times.append(conv)
+        current_hour = datetime.datetime.now().hour
+        for i in range(24):
+            if day_offset == 0 and i <= current_hour:
+                continue
+            Times.append('%02d:00' % i)
 
-        resp = ivue_dialog.select('[COLOR ffff7e14]%s[/COLOR]' % title, Times) 
+        if not Times:
+            Times.append('23:00')
+
+        resp = ivue_dialog.select('[COLOR ffff7e14]%s[/COLOR]' % title, Times)
         now = datetime.datetime.now()
-        if resp <0:
+        if resp < 0:
             self._showSchMenu(program)
         else:
-            selected = Times[resp]
-            selected = re.sub(r':00', '', selected)
-            self.viewStartDate = now.replace(hour=int(selected), minute=0, second=0, microsecond=0) + datetime.timedelta(days=int(ADDON.getSetting('day')))
+            selected_hour = int(Times[resp].split(':')[0])
+            self.viewStartDate = now.replace(hour=selected_hour, minute=0, second=0, microsecond=0) + datetime.timedelta(days=day_offset)
             self.onRedrawEPG(self.channelIdx, self.viewStartDate)
+
 
     def _showToolsMenu(self, program):
 
@@ -944,40 +1047,47 @@ class TVGuide(xbmcgui.WindowXML):
             self.close()
 
     def _showCatMenu(self, cats=None):
-    	
+        if self._activeDialog is not None or self.isClosing:
+            return
+
         if cats == 'Programme':
-            self.categories = self.database.programCategoriesOptions() 
+            self.categories = self.database.programCategoriesOptions()
         else:
-            self.categories = grabber.currentcategories() 
-    
-        
+            self.categories = grabber.currentcategories()
+
         d = CatMenu(self.database, self.category, self.categories, cats)
-        d.doModal()
-        buttonClicked = d.buttonClicked
-        
+        self._activeDialog = d
+        try:
+            d.doModal()
+            buttonClicked = d.buttonClicked
+            selected_cat = d.category
+            all_cats = d.categories
+        finally:
+            self._activeDialog = None
+            del d
+
+        if self.isClosing:
+            return
+
         if cats == 'Programme':
             if buttonClicked == 7004:
-                pcat = d.category
-                del d
-                self.searchProg(categories=pcat)
-                
+                self.searchProg(categories=selected_cat)
         else:
-            self.category = d.category
-            ADDON.setSetting('category',self.category)        
+            self.category = selected_cat
+            ADDON.setSetting('category', self.category)
             self.setControlLabel(self.C_MAIN_CAT_LABEL, '%s' % self.category)
             self.database.setCategory(self.category)
-            self.categories = d.categories
-            del d
+            self.categories = all_cats
 
             if buttonClicked == 7004:
                 control = self.getControl(self.C_MAIN_EPG_VIEW_MARKER)
-            
                 if control:
                     (left, top) = control.getPosition()
                     self.focusPoint.y = top
                 else:
                     self.focusPoint.y = 0
                 self.onRedrawEPG(0, self.viewStartDate)
+
 
 
     def searchOptions(self, manual=False):
@@ -1031,6 +1141,9 @@ class TVGuide(xbmcgui.WindowXML):
         
 
     def searchProg(self, search=False, categories=False, reminders=False):
+        if self._activeDialog is not None or self.isClosing:
+            return
+
         if search:
             if str(search).lower() == 'true':
                 search = self.searchOptions()
@@ -1042,20 +1155,27 @@ class TVGuide(xbmcgui.WindowXML):
         elif categories:
             programList = self.database.programCategories(categories)
             title = "ProgrammeCats"
-            r = categories 
+            r = categories
         elif reminders:
             programList = self.database.showReminders(5)
             title = "Planner"
             r = 'Reminders'
+
         if len(programList) == 0:
             t = 'Reminders Set' if r == 'Reminders' else 'Programmes'
-            ivue_dialog.notify(title, message=strings(30152, t))
+            ivue_dialog.notify(title, message=strings(30152, t), icon=ICON)
             return
-        d = ProgramListDialog(title, r, programList, True)
-        d.doModal()
-        index = d.index
-        action = d.action
-        buttonClicked = d.buttonClicked
+
+        d = ProgramListDialog(title, r, programList, True, guide=self)
+        self._activeDialog = d
+        try:
+            d.doModal()
+            index = d.index
+            action = d.action
+            buttonClicked = d.buttonClicked
+        finally:
+            self._activeDialog = None
+            del d
         
         if buttonClicked == 1003:
             self.searchProg(search=True)
@@ -1063,14 +1183,6 @@ class TVGuide(xbmcgui.WindowXML):
         elif buttonClicked == 1004:
             self.close()
             
-        elif buttonClicked == 1006:
-            yes=ivue_dialog.yesno("iVue Planner", 'You are about to delete all saved programs Are you sure?', nolabel='No', yeslabel='Yes');
-            if yes is True:	
-                self.database.clearAllNotifications()
-                self.onRedrawEPG(self.channelIdx, self.viewStartDate)
-                ivue_dialog.ok("Planner Cleared", 'Your planner has been wiped Clean')
-            else: 
-                self.searchProg(reminders=True)
             
         elif buttonClicked == 1009:
             self._showCatMenu(cats='Programme')
@@ -1087,24 +1199,15 @@ class TVGuide(xbmcgui.WindowXML):
         elif action == CUSTOM_IPLAYER:
             xbmc.executebuiltin('RunAddon(plugin.video.iplayerwww)')
             
-        elif buttonClicked == CUSTOM_ITV:
+        elif action == CUSTOM_ITV:
             xbmc.executebuiltin('RunAddon(plugin.video.viwx)')
             
         elif action == CUSTOM_CATCHUP:
             xbmc.executebuiltin('RunAddon(plugin.video.catchuptvandmore)')
             
-        elif action == KEY_CONTEXT_MENU:
-            if index > -1:
-                self.set_removeReminders(programList[index])
-                if search:
-                    self.searchProg(search=search)
-                elif categories:
-                    self.searchProg(categories=categories)
-                elif reminders:
-                    self.searchProg(reminders=True)
         else:
             if index > -1:
-                self.play(programList[index])
+                self.play(programList[index], demand=False)
 
 
     def setFocusId(self, controlId):
@@ -1137,11 +1240,16 @@ class TVGuide(xbmcgui.WindowXML):
         setattr(self, f'_img_req_{controlId}', req_token)
 
         def _worker():
+            # Wait briefly so rapid scrolling skips intermediate cells
+            time.sleep(0.18)
+            if getattr(self, f'_img_req_{controlId}', None) is not req_token or self.isClosing:
+                return
             chosen = _resolveProgramImageUrl(raw_urls, fallback)
             if getattr(self, f'_img_req_{controlId}', None) is req_token and not self.isClosing:
                 self.setControlImage(controlId, chosen)
 
         threading.Thread(target=_worker, daemon=True).start()
+
 
     def _prefetchPageImages(self, programs):
         unique_raw = {p.imageSmall for p in programs if getattr(p, 'imageSmall', None) and p.imageSmall not in _VALID_IMG_CACHE}
@@ -1188,7 +1296,9 @@ class TVGuide(xbmcgui.WindowXML):
                 progresspercent.setPercent(0)
                 self.setControlLabel(self.C_MAIN_DURATION, '  ')
         else:
+            progresspercent.setPercent(0)
             self.setControlLabel(self.C_MAIN_TIME, '')
+            self.setControlLabel(self.C_MAIN_DURATION, '  ')
         
         if program.description:
             description = program.description.replace('&amp;','&')
@@ -1208,7 +1318,9 @@ class TVGuide(xbmcgui.WindowXML):
             pass
         
         if program.categories is not None:
-           self.setControlLabel(self.C_MAIN_GENRES,program.categories)
+            self.setControlLabel(self.C_MAIN_GENRES,program.categories)
+        else:
+            self.setControlLabel(self.C_MAIN_GENRES, '')
            
            
         self._setProgramImageAsync(self.C_MAIN_IMAGE, program.imageSmall)
@@ -1221,7 +1333,7 @@ class TVGuide(xbmcgui.WindowXML):
         control = self._findControlOnLeft(currentFocus)
         if control is not None:
             self.setFocus(control)
-        elif control is None:
+        elif control == None:
             self.viewStartDate -= datetime.timedelta(hours=2)
             self.focusPoint.x = self.epgView.right
             self.onRedrawEPG(self.channelIdx, self.viewStartDate, focusFunction=self._findControlOnLeft)
@@ -1230,7 +1342,7 @@ class TVGuide(xbmcgui.WindowXML):
         control = self._findControlOnRight(currentFocus)
         if control != None:
             self.setFocus(control)
-        elif control == None:
+        else:
             self.viewStartDate += datetime.timedelta(hours=2)
             self.focusPoint.x = self.epgView.left
             self.onRedrawEPG(self.channelIdx, self.viewStartDate, focusFunction=self._findControlOnRight)
@@ -1240,7 +1352,7 @@ class TVGuide(xbmcgui.WindowXML):
         control = self._findControlAbove(currentFocus)
         if control is not None:
             self.setFocus(control)
-        elif control is None:
+        elif control == None:
             self.focusPoint.y = self.epgView.bottom
             self.onRedrawEPG(self.channelIdx - CHANNELS_PER_PAGE,
                              self.viewStartDate,
@@ -1251,7 +1363,7 @@ class TVGuide(xbmcgui.WindowXML):
         control = self._findControlBelow(currentFocus)
         if control is not None:
             self.setFocus(control)
-        elif control is None:
+        elif control == None:
             self.focusPoint.y = self.epgView.top
             self.onRedrawEPG(self.channelIdx + CHANNELS_PER_PAGE,
                              self.viewStartDate,
@@ -1282,12 +1394,15 @@ class TVGuide(xbmcgui.WindowXML):
     def _channelUp(self):
         channel = self.database.getNextChannel(self.currentChannel)
         program = self.database.getCurrentProgram(channel)
-        self.playChannel(channel, program)
+        self.currentChannel = channel
+        self.osdProgram = self.database.getCurrentProgram(self.currentChannel)
+
 
     def _channelDown(self):
         channel = self.database.getPreviousChannel(self.currentChannel)
         program = self.database.getCurrentProgram(channel)
-        self.playChannel(channel, program)
+        self.currentChannel = channel
+        self.osdProgram = self.database.getCurrentProgram(self.currentChannel)
 
     def playChannel(self, channel, url, program=None):
         if self.currentChannel:
@@ -1423,17 +1538,16 @@ class TVGuide(xbmcgui.WindowXML):
         self.updateTimebar(scheduleTimer=False)
 
         # show Loading screen
-        
         self.setControlLabel(self.C_MAIN_LOADING_TIME_LEFT,
                              strings(30002))
-        if self.database.updateInProgress:
+        if self.database.updateInProgress or self._needsFreshGrab():
             self._showControl(self.C_MAIN_LOADING)
         self.setFocusId(self.C_MAIN_LOADING_CANCEL)
 
-        # remove existing controls
 
+        # remove existing controls
         self._clearEpg()
-        
+
         try:
             self.channelIdx, channels, programs = self.database.getEPGView(channelStart, startTime, self.onSourceProgressUpdate, clearExistingProgramList=False, category=self.category)
         except src.SourceException:
@@ -1448,19 +1562,19 @@ class TVGuide(xbmcgui.WindowXML):
         for col in range(1, 5):
             self.setControlLabel(4000 + col, formatTime(startTime))
             try:
-                timeFormat = formatTime(startTime).replace(':','')
+                timeFormat = formatTime(startTime).replace(':', '')
                 try:
                     timesplit = timeFormat.split(' ')[1]
                 except:
                     timesplit = timeFormat
                 if 'PM' in timesplit:
-                    timeOld = timeFormat.replace(' PM','').replace('1200','0000').replace('1230','0030')
+                    timeOld = timeFormat.replace(' PM', '').replace('1200', '0000').replace('1230', '0030')
                     timeFormat = int(timeOld)
                     timeFormat += 1200
                 else:
                     if 'AM' in timesplit:
-                        timeFormat = timeFormat.replace(' AM','').replace('1200','0000').replace('1230','0030')
-                self.setControlImage(40000 + col, translatePath(os.path.join(HOME, 'resources', 'skins', SKIN, 'media', 'times', str(timeFormat)+'.png')))
+                        timeFormat = timeFormat.replace(' AM', '').replace('1200', '0000').replace('1230', '0030')
+                self.setControlImage(40000 + col, translatePath(os.path.join(HOME, 'resources', 'skins', SKIN, 'media', 'times', str(timeFormat) + '.png')))
             except:
                 pass
             startTime += HALF_HOUR
@@ -1471,8 +1585,8 @@ class TVGuide(xbmcgui.WindowXML):
 
         showLogo = ADDON.getSetting('logos.enabled') == 'true'
         try:
-            chanList = self.database.getChannelList()
-        except:
+            chanList = self.database.getGlobalChannelList()
+        except Exception:
             chanList = []
         for idx in range(0, CHANNELS_PER_PAGE):
             if idx >= len(channels):
@@ -1489,19 +1603,16 @@ class TVGuide(xbmcgui.WindowXML):
                 except:
                     chanidx = ''
 
-
-
-                if ADDON.getSetting('channel.num')=='true' and chanidx !='':
+                if ADDON.getSetting('channel.num') == 'true' and chanidx != '':
                     self.setControlLabel(4010 + idx, str(channel.title))
                     try:
-                        chanNum = self.getControl(40100 + idx)
                         if self.getControl(40100 + idx).isVisible():
                             self.setControlLabel(40100 + idx, str(chanidx))
                             self.setControlLabel(4010 + idx, str(channel.title))
                         else:
                             self.setControlLabel(4010 + idx, '%s. %s' % (chanidx, channel.title))
                     except:
-                        self.setControlLabel(4010 + idx, '%s. %s' % (chanidx,channel.title))
+                        self.setControlLabel(4010 + idx, '%s. %s' % (chanidx, channel.title))
                 else:
                     self.setControlLabel(4010 + idx, channel.title)
 
@@ -1510,14 +1621,13 @@ class TVGuide(xbmcgui.WindowXML):
                 else:
                     self.setControlImage(4110 + idx, ' ')
 
-
         timebar = self.getControl(self.C_MAIN_TIMEBAR)
         if timebar:
             visible_rows = min(len(channels), CHANNELS_PER_PAGE)
             timebar.setHeight(int(visible_rows * self.epgView.cellHeight) if visible_rows > 0 else 0)
-            
+
         programme_font = ADDON.getSettings().getString("grid_font") or "font13"
-        
+
         for program in programs:
             idx = channels.index(program.channel)
             if program.channel in channelsWithoutPrograms:
@@ -1537,7 +1647,6 @@ class TVGuide(xbmcgui.WindowXML):
                 if program.notificationScheduled:
                     noFocusTexture = 'tvguide-program-red.png'
                     focusTexture = 'tvguide-program-red-focus.png'
-
                 else:
                     noFocusTexture = 'tvguide-program-grey.png'
                     focusTexture = 'tvguide-program-grey-focus.png'
@@ -1581,7 +1690,6 @@ class TVGuide(xbmcgui.WindowXML):
                     program))
 
         # add program controls
-
         if focusFunction is None:
             focusFunction = self._findControlAt
         focusControl = focusFunction(self.focusPoint)
@@ -1596,12 +1704,15 @@ class TVGuide(xbmcgui.WindowXML):
 
         if focusControl is None and len(self.controlAndProgramList) > 0:
             self.setFocus(self.controlAndProgramList[0].control)
-        self._prefetchPageImages(programs)
         self._hideControl(self.C_MAIN_LOADING)
         self.redrawingEPG = False
 
+
     def _clearEpg(self):
         controls = [elem.control for elem in self.controlAndProgramList]
+        old_ids = {c.getId() for c in controls}
+        if old_ids:
+            self.ignoreMissingControlIds = [cid for cid in self.ignoreMissingControlIds if cid not in old_ids]
         try:
             self.removeControls(controls)
         except RuntimeError:
@@ -1609,8 +1720,9 @@ class TVGuide(xbmcgui.WindowXML):
                 try:
                     self.removeControl(elem.control)
                 except RuntimeError:
-                    pass  # happens if we try to remove a control that doesn't exist
+                    pass
         del self.controlAndProgramList[:]
+
 
     def onEPGLoadError(self):
         self.redrawingEPG = False
@@ -1629,11 +1741,14 @@ class TVGuide(xbmcgui.WindowXML):
 
     def onSourceInitialized(self, success):
         if success:
-            self.notification = notifyPlanner(self.database,
-                    ADDON.getAddonInfo('path'))
+            self.notification = notifyPlanner(self.database, ADDON.getAddonInfo('path'))
             self.notification.scheduleNotifications()
-            self.onRedrawEPG(0, self.viewStartDate)
+            if self.epgView.width > 0 and not self.controlAndProgramList:
+                self.onRedrawEPG(0, self.viewStartDate)
+            self.updateTimebar()
             self._checkReminderPlayback()
+            self._warmCache()
+
         
 
     def onSourceProgressUpdate(self, percentageComplete, statusText=None):
@@ -1717,7 +1832,7 @@ class TVGuide(xbmcgui.WindowXML):
             x = left #+ control.getWidth() / 2
             y = top + control.getHeight() / 2
 
-            if point.x < x and point.y == y:
+            if point.x <= x and point.y == y:
                 distance = abs(point.x - x)
                 if distance < distanceToNearest:
                     distanceToNearest = distance
@@ -1823,8 +1938,8 @@ class TVGuide(xbmcgui.WindowXML):
 
     def setControlLabel(self, controlId, label):
         control = self.getControl(controlId)
-        if control and label:
-            control.setLabel(label)
+        if control is not None:
+            control.setLabel('' if label is None else str(label))
 
     def setControlText(self, controlId, text):
         control = self.getControl(controlId)
@@ -1862,11 +1977,17 @@ class TVGuide(xbmcgui.WindowXML):
                     stream = url
                     break
         if stream:
+            if not check_addon(stream):
+                return
             self.playChannel(matched_channel, stream, program)
         elif program:
             self._showContextMenu(program)
 
     def updateTimebar(self, scheduleTimer=True):
+        if scheduleTimer and self._timebarTimer:
+            self._timebarTimer.cancel()
+            self._timebarTimer = None
+
         if not self.isClosing:
             self._checkReminderPlayback()
         timeDelta = datetime.datetime.today() - self.viewStartDate
@@ -1875,22 +1996,24 @@ class TVGuide(xbmcgui.WindowXML):
             (x, y) = control.getPosition()
             try:
                 control.setVisible(timeDelta.days == 0)
-            except:
+            except Exception:
                 pass
-            control.setPosition(int(self._secondsToXposition(timeDelta.seconds)),
-                                y)
+            control.setPosition(int(self._secondsToXposition(timeDelta.seconds)), y)
 
-        if not self.player.isPlaying() and timeDelta.seconds > 1800 and timeDelta.seconds < 7200:
+        if not self.player.isPlaying() and timeDelta.days == 0 and 1800 < timeDelta.seconds < 7200:
             self.viewStartDate = datetime.datetime.today()
-            self.viewStartDate -= \
-                datetime.timedelta(minutes=self.viewStartDate.minute % 30,
-                                   seconds=self.viewStartDate.second)
+            self.viewStartDate -= datetime.timedelta(
+                minutes=self.viewStartDate.minute % 30,
+                seconds=self.viewStartDate.second,
+            )
             self.onRedrawEPG(self.channelIdx, self.viewStartDate)
             self.updateTimebar(scheduleTimer=True)
 
-        elif scheduleTimer and not xbmc.Monitor().abortRequested() \
-            and not self.isClosing:
-            threading.Timer(1, self.updateTimebar).start()
+        elif scheduleTimer and not xbmc.Monitor().abortRequested() and not self.isClosing:
+            self._timebarTimer = threading.Timer(1, self.updateTimebar)
+            self._timebarTimer.daemon = True
+            self._timebarTimer.start()
+
 
 class PopupMenu(xbmcgui.WindowXMLDialog):
 
@@ -1989,7 +2112,7 @@ class CatMenu(xbmcgui.WindowXMLDialog):
 
     def onAction(self, action):
        
-        if action.getId() in [ACTION_PARENT_DIR, KEY_NAV_BACK, KEY_ESC]: 	
+        if action.getId() in [ACTION_PARENT_DIR, ACTION_PREVIOUS_MENU, KEY_NAV_BACK, KEY_ESC] or action.getButtonCode() == KEY_ESC: 	
             self.close()
                 
 
@@ -2012,18 +2135,21 @@ class CatMenu(xbmcgui.WindowXMLDialog):
         
         
 class ProgramListDialog(xbmcgui.WindowXMLDialog):
-    
+
     def __new__(
         cls,
         title,
         header,
         program,
         sort_time=False,
-        ):
-
-        return super(ProgramListDialog, cls).__new__(cls,
-                'script-tvguide-programlist.xml',
-                HOME, SKIN)
+        guide=None,
+    ):
+        return super(ProgramListDialog, cls).__new__(
+            cls,
+            'script-tvguide-programlist.xml',
+            HOME,
+            SKIN,
+        )
 
     def __init__(
         self,
@@ -2031,8 +2157,8 @@ class ProgramListDialog(xbmcgui.WindowXMLDialog):
         header,
         program,
         sort_time=False,
-        ):
-
+        guide=None,
+    ):
         super(ProgramListDialog, self).__init__()
         self.title = title
         self.program = program
@@ -2041,48 +2167,27 @@ class ProgramListDialog(xbmcgui.WindowXMLDialog):
         self.action = None
         self.buttonClicked = None
         self.sort_time = sort_time
+        self.guide = guide
 
-    def onInit(self):
-        imageControl = self.getControl(1007)
-        plannerControl = self.getControl(1006)
-
-        if self.title == 'Search':
-            plannerControl.setLabel('Search')
-            imageControl.setImage('search.png')
-            
-        elif self.title == 'ProgrammeCats':
-            plannerControl.setLabel('ProgrammeCats')
-            imageControl.setImage('search.png')
-
-        elif self.title == 'Planner':
-            plannerControl.setLabel('Clear All')
-            imageControl.setImage('planner.png')
+    def _populateList(self, keep_pos=0):
+        listControl = self.getControl(1002)
+        listControl.reset()
 
         items = list()
         index = 0
-        item = xbmcgui.ListItem()
-        unique_imgs = {p.imageSmall for p in self.program if getattr(p, 'imageSmall', None) and p.imageSmall not in _VALID_IMG_CACHE}
-        #if unique_imgs:
-            #list(_IMG_EXECUTOR.map(_resolveProgramImageUrl, unique_imgs))
         for program in self.program:
-            try:imgurls = [u for u in program.imageSmall.split('|') if u]
-            except:imgurls = []
-            if len(imgurls) == 0:
-                imgurl = program.imageSmall
-            else:
-            	imgurl = imgurls[0]
-            
+            try:
+                imgurls = [u for u in program.imageSmall.split('|') if u]
+            except Exception:
+                imgurls = []
+            imgurl = program.imageSmall if len(imgurls) == 0 else imgurls[0]
+
             label = program.title.replace(' (?)', '')
-            se_label = ""
-
-            label = label + se_label
-            name = ""
             icon = program.channel.logo
-            item = xbmcgui.ListItem(label, name)
+            item = xbmcgui.ListItem(label, "")
             item.setArt({'icon': icon})
-
             item.setProperty('index', str(index))
-            index = index + 1
+            index += 1
 
             item.setProperty('Categories', program.categories)
             item.setProperty('Plot', program.description)
@@ -2095,42 +2200,32 @@ class ProgramListDialog(xbmcgui.WindowXMLDialog):
             now = datetime.datetime.now()
 
             if now > start:
-                when = datetime.timedelta(-1)
                 elapsed = now - start
             else:
-                when = start - now
                 elapsed = datetime.timedelta(0)
-                
+
             day = utils.formatDate(start, True, False)
             start_str = start.strftime("%H:%M")
-                
-            
             time_range = "%s - %s" % (formatTime(start), formatTime(end))
-            #item.setProperty('StartTime', time_range)
-            #item.setProperty('Day', day)
 
             if start <= now < end:
-                # Live: "14:30 - 15:00 - 21 mins left"
                 item.setProperty('DescDay', ' %s' % (format_remaining_time(end)))
                 item.setProperty('When', time_range)
             elif end <= now:
-                # Ended: "13:00 - 14:30 - Ended"
                 item.setProperty('DescDay', ' Finished')
                 item.setProperty('When', day)
             else:
-                # Upcoming: "Today 06 December - 17:15 - 18:15" / "Tomorrow 07 December - ..." / "Tuesday 08 December - ..."
-                item.setProperty('When', day)            
-                item.setProperty('DescDay',  '%s' % (time_range))
-                
-            item.setProperty('StartTime',start_str)
+                item.setProperty('When', day)
+                item.setProperty('DescDay', '%s' % (time_range))
+
+            item.setProperty('StartTime', start_str)
             item.setProperty('Day', day)
 
             duration_str = "%d mins" % (duration.seconds / 60)
             item.setProperty('Duration', duration_str)
 
             if elapsed.seconds > 0:
-                progress = 100.0 * float(timedelta_total_seconds(elapsed)) / float(duration.seconds+0.001)
-                progress = str(int(progress))
+                progress = str(int(100.0 * float(timedelta_total_seconds(elapsed)) / float(duration.seconds + 0.001)))
             else:
                 progress = "0"
 
@@ -2140,28 +2235,63 @@ class ProgramListDialog(xbmcgui.WindowXMLDialog):
             if program.notificationScheduled:
                 item.setProperty('Remind', 'search_planner.png')
 
-                #
-            #program_image = _resolveProgramImageUrl(program.imageSmall)
             item.setProperty('ProgramImage', imgurl)
             items.append(item)
 
-        if self.sort_time == True:
+        if self.sort_time:
             items = sorted(items, key=lambda x: x.getProperty('startDate'))
 
-        listControl = self.getControl(1002)
+        if not items:
+            empty_item = xbmcgui.ListItem()
+            empty_item.setProperty('Plot', 'NO PROGRAMS FOUND')
+            items.append(empty_item)
+
         listControl.addItems(items)
+        if 0 <= keep_pos < len(items):
+            listControl.selectItem(keep_pos)
 
-        if not self.program:
-            item.setProperty('Plot', 'NO PROGRAMS FOUND')
-            items.append(item)
-            listControl.addItems(items)
+    def onInit(self):
+        imageControl = self.getControl(1007)
+        plannerControl = self.getControl(1006)
 
+        if self.title == 'Search':
+            plannerControl.setLabel('Search')
+            imageControl.setImage('search.png')
+        elif self.title == 'ProgrammeCats':
+            plannerControl.setLabel('ProgrammeCats')
+            imageControl.setImage('search.png')
+        elif self.title == 'Planner':
+            plannerControl.setLabel('Clear All')
+            imageControl.setImage('planner.png')
+
+        self._populateList()
         self.setFocusId(1002)
 
     def onAction(self, action):
         if action.getId() in [KEY_CONTEXT_MENU]:
+            if self.title == 'Planner':
+                yes = ivue_dialog.yesno(
+                    "iVue Planner",
+                    "You are about to delete all saved programs.\nAre you sure?",
+                    nolabel="No",
+                    yeslabel="Yes",
+                    default_yes=False,
+                )
+                if yes is True:
+                    if self.guide:
+                        if self.guide.notification:
+                            self.guide.notification.clearAllNotifications()
+                        else:
+                            self.guide.database.clearAllNotifications()
+                        if not xbmc.Player().isPlaying():
+                            self.guide.onRedrawEPG(self.guide.channelIdx, self.guide.viewStartDate)
+                    ivue_dialog.notify("Planner Cleared", "Your planner has been wiped clean", icon=ICON)
+                    self.index = -1
+                    self.close()
+                return
+
             listControl = self.getControl(1002)
-            self.id = self.getFocusId(1002)
+            self.id = self.getFocusId()
             item = listControl.getSelectedItem()
             if item:
                 self.index = int(item.getProperty('index'))
@@ -2171,35 +2301,91 @@ class ProgramListDialog(xbmcgui.WindowXMLDialog):
             self.close()
             self.action = KEY_CONTEXT_MENU
 
-        elif action.getId() in [ACTION_PARENT_DIR, ACTION_PREVIOUS_MENU, KEY_NAV_BACK]:
+        elif action.getId() in [ACTION_PARENT_DIR, ACTION_PREVIOUS_MENU, KEY_NAV_BACK, KEY_ESC] or action.getButtonCode() == KEY_ESC:
             self.index = -1
-            self.close()   
-            
+            self.close()
+
         elif action.getId() != 0 and action.getId() in [CUSTOM_CATS, CUSTOM_PCATS, CUSTOM_SEARCH, CUSTOM_IPLAYER, CUSTOM_ITV, CUSTOM_CATCHUP]:
             self.index = -1
-            self.close()   
+            self.close()
             self.action = action.getId()
+
 
     def onClick(self, controlId):
         if controlId == 1002:
             listControl = self.getControl(1002)
-            self.id = self.getFocusId(1002)
+            self.id = self.getFocusId()
+            pos = listControl.getSelectedPosition()
             item = listControl.getSelectedItem()
-            if item:
-                self.index = int(item.getProperty('index'))
-            else:
+            if not item:
                 self.index = -1
+                self.close()
+                return
+
+            idx = int(item.getProperty('index'))
+            prog = self.program[idx]
+
+            if self.guide and prog.startDate and prog.startDate > datetime.datetime.now():
+                if prog.notificationScheduled:
+                    yes_pressed = ivue_dialog.yesno(
+                        "[COLOR ffff7e14][B]Reminder Currently Set[/B][/COLOR]",
+                        'Would you like to Remove reminder for\n[COLOR ffff7e14]' + prog.title + '[/COLOR]  ' + formatTime(prog.startDate),
+                        nolabel='Play',
+                        yeslabel='Remove',
+                        default_yes=False,
+                    )
+                    if yes_pressed == 1:
+                        ivue_dialog.notify(prog.title, 'Removed from planner')
+                        self.guide.notification.removeNotification(prog)
+                        prog.notificationScheduled = None
+                        if self.title == 'Planner':
+                            del self.program[idx]
+                        self._populateList(keep_pos=min(pos, max(0, len(self.program) - 1)))
+                        if not xbmc.Player().isPlaying():
+                            self.guide.onRedrawEPG(self.guide.channelIdx, self.guide.viewStartDate)
+                        return
+                    elif yes_pressed == 0:
+                        self.index = idx
+                        self.close()
+                        return
+                    else:
+                        return
+                else:
+                    yes_pressed = ivue_dialog.yesno(
+                        "[COLOR ffff7e14][B]Programme Hasn't Started Yet[/B][/COLOR]",
+                        'Would you like to set a reminder for\n[COLOR ffff7e14]' + prog.title + '[/COLOR]  ' + formatTime(prog.startDate),
+                        nolabel='Play',
+                        yeslabel='Set',
+                        default_yes=False,
+                    )
+                    if yes_pressed == 1:
+                        ivue_dialog.notify(prog.title, 'Added to planner')
+                        self.guide.notification.addNotification(prog)
+                        prog.notificationScheduled = 1
+                        self._populateList(keep_pos=pos)
+                        if not xbmc.Player().isPlaying():
+                            self.guide.onRedrawEPG(self.guide.channelIdx, self.guide.viewStartDate)
+                        return
+                    elif yes_pressed == 0:
+                        self.index = idx
+                        self.close()
+                        return
+                    else:
+                        return
+
+            self.index = idx
             self.close()
         else:
-           self.index = -1
-           self.buttonClicked = controlId
-           self.close()
+            self.index = -1
+            self.buttonClicked = controlId
+            self.close()
 
     def onFocus(self, controlId):
         pass
 
     def close(self):
         super(ProgramListDialog, self).close()
+
 
 
 class ExitDialog(xbmcgui.WindowXMLDialog):
@@ -2219,8 +2405,9 @@ class ExitDialog(xbmcgui.WindowXMLDialog):
         exitControl = self.getControl(2000)
 
     def onAction(self, action):
-        if action.getId() in [ACTION_PARENT_DIR, ACTION_PREVIOUS_MENU, KEY_NAV_BACK]:
+        if action.getId() in [ACTION_PARENT_DIR, ACTION_PREVIOUS_MENU, KEY_NAV_BACK, KEY_ESC] or action.getButtonCode() == KEY_ESC:
             self.close()
+
 
     def onClick(self, controlId):
         self.buttonClicked = controlId

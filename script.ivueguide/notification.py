@@ -28,7 +28,8 @@ import xbmcgui
 import xbmcaddon
 import source as src
 import ivue_dialog
-
+import json
+import urllib.parse
 from utils import local_strings as strings
 
 ADDONID = 'script.ivueguide'
@@ -61,7 +62,6 @@ class Notification(object):
 
         name = self.createAlarmClockName(programTitle, startTime)
 
-        # Alarm 1: 5-minute warning toast (now uses ivue_dialog.py instead of Kodi's built-in Notification)
         if timeToNotification >= 5:
             description = strings(30200, channelTitle)
             notify_path = os.path.join(HOME, 'ivue_dialog.py')
@@ -75,14 +75,15 @@ class Notification(object):
                 (name, notify_path, notify_args, timeToNotification - 5)
             )
 
-        # Alarm 2: "Starting now" Yes/No prompt (unchanged — runs plannerplay.py)
+
         path = os.path.join(HOME, 'plannerplay.py')
         description = strings(30201, channelTitle)
-
-        value  =       programTitle
-        value += ',' + str(channelTitle)
-        value += ',' + str(channelId)
-        value += ',' + description
+        value = urllib.parse.quote(json.dumps({
+            'programTitle': programTitle,
+            'channelTitle': str(channelTitle),
+            'channelId': str(channelId),
+            'description': description,
+        }))
 
         xbmc.executebuiltin('AlarmClock(%s-now,RunScript(%s,%s),%d,True)' %
                             (name, path, value, timeToNotification))
@@ -100,9 +101,16 @@ class Notification(object):
     def removeNotification(self, program):
         self.database.removeNotification(program)
         self._unscheduleNotification(program.title, program.startDate)
+        
+    def clearAllNotifications(self):
+        for programTitle, startTime in self.database.getAllNotificationRows() or []:
+            self._unscheduleNotification(programTitle, startTime)
+        self.database.clearAllNotifications()
+
 
 
 if __name__ == '__main__':
+    import threading
     database = src.Database()
 
     def onNotificationsCleared():
@@ -110,9 +118,12 @@ if __name__ == '__main__':
 
     def onInitialized(success):
         if success:
-            database.clearAllNotifications()
-            database.close(onNotificationsCleared)
+            def _clear():
+                Notification(database, HOME).clearAllNotifications()
+                database.close(onNotificationsCleared)
+            threading.Thread(target=_clear, daemon=True).start()
         else:
             database.close()
 
     database.initialize(onInitialized)
+

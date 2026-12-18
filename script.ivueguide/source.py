@@ -136,6 +136,8 @@ class Database(object):
         self.eventQueue = list()
         self.event = threading.Event()
         self.eventResults = dict()
+        self._closing = False
+        self._monitor = xbmc.Monitor()
 
         self.source = instantiateSource()
 
@@ -143,7 +145,8 @@ class Database(object):
         self.updateFailed = False
         self.alreadyTriedUnlinking = False
         self.channelList = list()
-        self.category = "All Channels" 
+        self._globalChannelList = None
+        self.category = "All Channels"
         self.osdcategory = None
 
         profilePath = translatePath(ADDON.getAddonInfo('profile'))
@@ -151,9 +154,10 @@ class Database(object):
             os.makedirs(profilePath)
         self.databasePath = os.path.join(profilePath, Database.SOURCE_DB)
 
-        threading.Thread(name='Database Event Loop', target=self.eventLoop).start()
+        self.thread = threading.Thread(name='Database Event Loop', target=self.eventLoop, daemon=True)
+        self.thread.start()
 
-    def setCategory(self,category):
+    def setCategory(self, category):
         self.category = category
         self.channelList = None
 
@@ -161,54 +165,76 @@ class Database(object):
         return self.category
 
     def eventLoop(self):
-        
-        while True:
-            self.event.wait()
+        while not self._closing and not self._monitor.abortRequested():
+            if not self.eventQueue:
+                self.event.wait(0.25)
             self.event.clear()
 
-            event = self.eventQueue.pop(0)
+            while self.eventQueue:
+                event = self.eventQueue.pop(0)
+                command = event[0]
+                callback = event[1]
+                done_evt = event[2]
+                args = event[3:]
 
-            command = event[0]
-            callback = event[1]
+                if self._closing or self._monitor.abortRequested():
+                    if command == self._close:
+                        self._close()
+                        if callback:
+                            callback()
+                    if done_evt is not None:
+                        done_evt.set()
+                    continue
 
-            
-
-            try:
-                result = command(*event[2:])
-                self.eventResults[command.__name__] = result
-
-                if callback:
-                    if self._initialize == command:
-                        threading.Thread(name='Database callback', target=callback, args=[result]).start()
+                try:
+                    result = command(*args)
+                    if done_evt is not None:
+                        event.append(result)
+                        done_evt.set()
                     else:
-                        threading.Thread(name='Database callback', target=callback).start()
+                        self.eventResults[command.__name__] = result
 
-                if self._close == command:
-                    del self.eventQueue[:]
-                    break
+                    if callback:
+                        if self._initialize == command:
+                            threading.Thread(name='Database callback', target=callback, args=[result], daemon=True).start()
+                        else:
+                            threading.Thread(name='Database callback', target=callback, daemon=True).start()
 
-            except Exception:
-                ''
+                    if self._close == command:
+                        del self.eventQueue[:]
+                        return
 
-        
+                except Exception as e:
+                    xbmc.log('[script.ivueguide] Database eventLoop error: %s' % e, xbmc.LOGERROR)
+                    if done_evt is not None:
+                        event.append(None)
+                        done_evt.set()
+
+        # Ensure DB connection closes cleanly if loop exits due to Kodi abort
+        del self.eventQueue[:]
+        self._close()
 
     def _invokeAndBlockForResult(self, method, *args):
-        event = [method, None]
+        if self._closing or self._monitor.abortRequested():
+            return None
+
+        done_evt = threading.Event()
+        event = [method, None, done_evt]
         event.extend(args)
         self.eventQueue.append(event)
         self.event.set()
 
-        monitor = xbmc.Monitor()
-        while method.__name__ not in self.eventResults:
-            if monitor.waitForAbort(0.1):
-                raise RuntimeError("Kodi is shutting down")
+        while not done_evt.is_set():
+            if self._closing or self._monitor.abortRequested():
+                return None
+            done_evt.wait(0.1)
 
-        result = self.eventResults.get(method.__name__)
-        del self.eventResults[method.__name__]
-        return result
+        return event[-1] if len(event) > 3 + len(args) else None
 
     def initialize(self, callback, cancel_requested_callback=None):
-        self.eventQueue.append([self._initialize, callback, cancel_requested_callback])
+        if self._closing or self._monitor.abortRequested():
+            return
+        self.eventQueue.append([self._initialize, callback, None, cancel_requested_callback])
         self.event.set()
 
     def _initialize(self, cancel_requested_callback):
@@ -216,9 +242,8 @@ class Database(object):
         sqlite3.register_converter('timestamp', self.convert_datetime)
 
         self.alreadyTriedUnlinking = False
-        
-        while True:
-            
+
+        while not self._closing and not self._monitor.abortRequested():
             if cancel_requested_callback is not None and cancel_requested_callback():
                 break
 
@@ -229,22 +254,21 @@ class Database(object):
                 self.conn.execute('PRAGMA synchronous = NORMAL')
                 self.conn.row_factory = sqlite3.Row
 
-                # create and drop dummy table to check if database is locked
                 c = self.conn.cursor()
                 c.execute('CREATE TABLE IF NOT EXISTS database_lock_check(id TEXT PRIMARY KEY)')
                 c.execute('DROP TABLE database_lock_check')
                 c.close()
                 self._createTables()
                 self.settingsChanged = self._wasSettingsChanged(ADDON)
-                
                 break
 
             except sqlite3.OperationalError:
                 if cancel_requested_callback is None:
                     xbmc.log('[script.ivueguide] Database is locked, bailing out...', xbmc.LOGDEBUG)
                     break
-                else:  # ignore 'database is locked'
+                else:
                     xbmc.log('[script.ivueguide] Database is locked, retrying...', xbmc.LOGDEBUG)
+                    self._monitor.waitForAbort(0.25)
 
             except sqlite3.DatabaseError:
                 self.conn = None
@@ -257,23 +281,31 @@ class Database(object):
                     except OSError:
                         pass
                     self.alreadyTriedUnlinking = True
-                    ivue_dialog.ok(ADDON.getAddonInfo('name'), strings(30157)+', '+strings(30158)+', '+strings(30159))
-        
+                    ivue_dialog.ok(ADDON.getAddonInfo('name'), strings(30157) + ', ' + strings(30158) + ', ' + strings(30159))
+
         return self.conn is not None
 
     def close(self, callback=None):
-        self.eventQueue.append([self._close, callback])
+        self._closing = True
+        self.eventQueue.append([self._close, None, None])
         self.event.set()
+        if self.thread.is_alive():
+            self.thread.join(timeout=2.0)
+        if callback:
+            callback()
 
     def _close(self):
-        try:
-            # rollback any non-commit'ed changes to avoid database lock
-            if self.conn:
-                self.conn.rollback()
-        except sqlite3.OperationalError:
-            pass  # no transaction is active
         if self.conn:
-            self.conn.close()
+            try:
+                self.conn.rollback()
+            except sqlite3.OperationalError:
+                pass
+            try:
+                self.conn.close()
+            except Exception:
+                pass
+            self.conn = None
+
 
     def _wasSettingsChanged(self, addon):
         settingsChanged = False
@@ -337,15 +369,14 @@ class Database(object):
     def updateChannelAndProgramListCaches(self, callback, date=datetime.datetime.now(), progress_callback=None,
                                           clearExistingProgramList=True):
         self.eventQueue.append(
-            [self._updateChannelAndProgramListCaches, callback, date, progress_callback, clearExistingProgramList])
+            [self._updateChannelAndProgramListCaches, callback, None, date, progress_callback, clearExistingProgramList])
         self.event.set()
 
     def _updateChannelAndProgramListCaches(self, date, progress_callback, clearExistingProgramList):
-        
         # todo workaround service.py 'forgets' the adapter and convert set in _initialize.. wtf?!
         sqlite3.register_adapter(datetime.datetime, self.adapt_datetime)
         sqlite3.register_converter('timestamp', self.convert_datetime)
-        
+
         if isinstance(self.source, XMLTVSource) and not self.source.checkedOnStartup:
             self.source.checkedOnStartup = True
             self.source.didDownload = False
@@ -368,12 +399,12 @@ class Database(object):
             c.close()
             self.source.needReset = False
             self.settingsChanged = True
+
         self.updateInProgress = True
         self.updateFailed = False
         dateStr = date.strftime('%Y-%m-%d')
         c = self.conn.cursor()
         try:
-
             xbmc.log('[script.ivueguide] Updating caches...', xbmc.LOGDEBUG)
             if progress_callback:
                 progress_callback(0)
@@ -396,8 +427,8 @@ class Database(object):
                       [self.source.KEY, dateStr, datetime.datetime.now()])
             updatesId = c.lastrowid
 
-
             imported = imported_channels = imported_programs = 0
+            seen_channel_ids = set()
             program_batch = []
             insert_prog_sql = (
                 'INSERT INTO programs(channel, title, start_date, end_date, description, categories, '
@@ -411,6 +442,7 @@ class Database(object):
                 if isinstance(item, Channel):
                     imported_channels += 1
                     channel = item
+                    seen_channel_ids.add(channel.id)
                     c.execute(
                         'INSERT OR IGNORE INTO channels(id, title, logo, stream_url, visible, weight, source) VALUES(?, ?, ?, ?, ?, (CASE ? WHEN -1 THEN (SELECT COALESCE(MAX(weight)+1, 0) FROM channels WHERE source=?) ELSE ? END), ?)',
                         [channel.id, channel.title, channel.logo, channel.streamUrl, channel.visible, channel.weight,
@@ -456,10 +488,19 @@ class Database(object):
                             c.execute(insert_prog_sql, row)
                         except sqlite3.InterfaceError:
                             pass
-                        
+
             if imported_channels == 0 or imported_programs == 0:
                 self.updateFailed = True
             else:
+                # Delete channels removed from the updated XMLTV feed
+                placeholders = ','.join(['?'] * len(seen_channel_ids))
+                c.execute(
+                    'DELETE FROM channels WHERE source=? AND id NOT IN (%s)' % placeholders,
+                    [self.source.KEY] + list(seen_channel_ids)
+                )
+                self.channelList = None
+                self._globalChannelList = None
+
                 # Remove reminders for programmes that are no longer in the fresh grab
                 c.execute(
                     'DELETE FROM notifications WHERE source=? AND NOT EXISTS ('
@@ -475,10 +516,7 @@ class Database(object):
 
             self.conn.commit()
 
-        #except SourceUpdateCanceledException:
         except Exception as e:
-            #ivue_dialog.ok(strings(30130), str(e))
-
             # force source update on next load
             c.execute('UPDATE sources SET channels_updated=? WHERE id=?', [0, self.source.KEY])
             c.execute("DELETE FROM updates WHERE source=?",
@@ -488,6 +526,7 @@ class Database(object):
         finally:
             self.updateInProgress = False
             c.close()
+
             
 
     def getEPGView(self, channelStart, date=datetime.datetime.now(), progress_callback=None,
@@ -662,6 +701,11 @@ class Database(object):
         return channels[idx]
 
 
+    def getGlobalChannelList(self):
+        if not self._globalChannelList:
+            self._globalChannelList = self._invokeAndBlockForResult(self._getChannelList, True, True)
+        return self._globalChannelList or []
+
     def getChannelList(self, onlyVisible=True, all=True, notVisible=False, osdCat=False):
         if not self.channelList or not onlyVisible:
             result = self._invokeAndBlockForResult(self._getChannelList, onlyVisible, all, notVisible, osdCat)
@@ -671,6 +715,7 @@ class Database(object):
 
             self.channelList = result
         return self.channelList
+
 
 
     def _getChannelList(self, onlyVisible, all=True, notVisible=False, osdCat=False):
@@ -936,6 +981,16 @@ class Database(object):
         finally:
             if conn:
                 conn.close()
+                
+    def getAllNotificationRows(self):
+        return self._invokeAndBlockForResult(self._getAllNotificationRows)
+
+    def _getAllNotificationRows(self):
+        c = self.conn.cursor()
+        c.execute('SELECT program_title, start_date FROM notifications WHERE source=?', [self.source.KEY])
+        rows = c.fetchall()
+        c.close()
+        return rows
 
     def getNotifications(self, daysLimit=7):
         return self._invokeAndBlockForResult(self._getNotifications, daysLimit)
@@ -945,12 +1000,17 @@ class Database(object):
         end = start + datetime.timedelta(days=daysLimit)
         c = self.conn.cursor()
         c.execute(
-            "SELECT DISTINCT c.id, c.title, p.title, p.start_date FROM notifications n, channels c, programs p WHERE n.channel = c.id AND p.channel = c.id AND n.program_title = p.title AND n.source=? AND p.start_date >= ? AND p.end_date <= ?",
+            "SELECT DISTINCT c.id, c.title, p.title, p.start_date "
+            "FROM notifications n, channels c, programs p "
+            "WHERE n.channel = c.id AND p.channel = c.id "
+            "AND n.program_title = p.title AND n.start_date = p.start_date "
+            "AND n.source=? AND p.start_date >= ? AND p.end_date <= ?",
             [self.source.KEY, start, end])
         programs = c.fetchall()
         c.close()
 
         return programs
+
 
     def showReminders(self, daysLimit=7):
         return self._invokeAndBlockForResult(self._showReminders, daysLimit)
@@ -980,8 +1040,8 @@ class Database(object):
         @type program: source.program
         """
         c = self.conn.cursor()
-        c.execute("SELECT 1 FROM notifications WHERE channel=? AND program_title=? AND source=?",
-                  [program.channel.id, program.title, self.source.KEY])
+        c.execute("SELECT 1 FROM notifications WHERE channel=? AND program_title=? AND start_date=? AND source=?",
+                  [program.channel.id, program.title, program.startDate, self.source.KEY])
         result = c.fetchone()
         c.close()
 
@@ -1321,7 +1381,7 @@ class FileFetcher(object):
             try:
                 _up = {}
                 try:
-                    _up = grabber.update_uk_listsings(auto=True, progress_callback=progress_callback)
+                    _up = grabber.update_uk_listings(auto=True, progress_callback=progress_callback)
                 except Exception:
                     _up = True
                 if isinstance(_up, dict) and _up:

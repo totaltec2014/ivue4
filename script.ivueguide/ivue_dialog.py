@@ -2,20 +2,27 @@ import os
 import xbmcaddon
 import xbmcgui
 import threading
+import xbmc
 
 
 addonID = 'script.ivueguide'
 _notify_win = None
 _notify_controls = []
 _notify_timer = None
-
+_TOAST_STATE = {"win": None, "controls": [], "timer": None, "icon": None}
 ADDON = xbmcaddon.Addon(addonID)
 ADDON_PATH = ADDON.getAddonInfo("path")
 
+ACTION_PAGE_UP = 5
+ACTION_PAGE_DOWN = 6
 ACTION_PREVIOUS_MENU = 10
 ACTION_NAV_BACK = 92
+ACTION_MOUSE_WHEEL_UP = 104
+ACTION_MOUSE_WHEEL_DOWN = 105
 REMOTE_0 = 58
 REMOTE_9 = 67
+KEY_ESC = 61467
+BACK_ACTIONS = (ACTION_PREVIOUS_MENU, ACTION_NAV_BACK, KEY_ESC)
 
 def _bold(text):
     text = str(text)
@@ -65,7 +72,7 @@ class CustomTextViewer(xbmcgui.WindowXMLDialog):
 
     def onAction(self, action):
         aid = action.getId()
-        if aid in (ACTION_PREVIOUS_MENU, ACTION_NAV_BACK):
+        if aid in BACK_ACTIONS or action.getButtonCode() == KEY_ESC:
             self.close()
         elif aid in (ACTION_PAGE_UP, ACTION_MOUSE_WHEEL_UP):
             self.offset -= self.LINES_PER_PAGE
@@ -111,7 +118,7 @@ class CustomYesNoDialog(xbmcgui.WindowXMLDialog):
             self.close()
 
     def onAction(self, action):
-        if action.getId() in (ACTION_PREVIOUS_MENU, ACTION_NAV_BACK):
+        if action.getId() in BACK_ACTIONS or action.getButtonCode() == KEY_ESC:
             self.result = -1
             self.close()
 
@@ -142,7 +149,7 @@ class CustomSelectDialog(xbmcgui.WindowXMLDialog):
             self.close()
 
     def onAction(self, action):
-        if action.getId() in (ACTION_PREVIOUS_MENU, ACTION_NAV_BACK):
+        if action.getId() in BACK_ACTIONS or action.getButtonCode() == KEY_ESC:
             self.selected_index = -1
             self.close()
 
@@ -185,7 +192,7 @@ class CustomNumericDialog(xbmcgui.WindowXMLDialog):
         if REMOTE_0 <= aid <= REMOTE_9 and len(self.value) < 4:
             self.value += str(aid - REMOTE_0)
             self._update()
-        elif aid in (ACTION_PREVIOUS_MENU, ACTION_NAV_BACK):
+        elif aid in BACK_ACTIONS or action.getButtonCode() == KEY_ESC:
             self.result = ""
             self.close()
 
@@ -298,8 +305,9 @@ class CustomInputDialog(xbmcgui.WindowXMLDialog):
         return f"[B]{ch}[/B]"
 
     def _refresh_caps(self):
-        for (r_idx, c_idx), btn in list(self.key_buttons.items()):
-            if isinstance((r_idx, c_idx), tuple):
+        for item, btn in list(self.key_buttons.items()):
+            if isinstance(item, tuple):
+                r_idx, c_idx = item
                 key = self.ROWS[r_idx][c_idx]
                 btn.setLabel(self._format_key_label(key))
 
@@ -333,7 +341,7 @@ class CustomInputDialog(xbmcgui.WindowXMLDialog):
                 self._update_display()
 
     def onAction(self, action):
-        if action.getId() in (ACTION_PREVIOUS_MENU, ACTION_NAV_BACK):
+        if action.getId() in BACK_ACTIONS or action.getButtonCode() == KEY_ESC:
             self.result = ""
             self.close()
 
@@ -429,60 +437,137 @@ def textbox(heading, text):
     )
     dlg.doModal()
     del dlg
-    
+
 
 def _clear_toast():
-    global _notify_win, _notify_controls, _notify_timer
-    if _notify_timer:
-        _notify_timer.cancel()
-        _notify_timer = None
-    if _notify_win and _notify_controls:
+    timer = _TOAST_STATE.get("timer")
+    if timer:
         try:
-            _notify_win.removeControls(_notify_controls)
+            timer.cancel()
         except Exception:
             pass
-    _notify_win = None
-    _notify_controls = []
+    _TOAST_STATE["timer"] = None
 
-def notify(heading, message, icon="", time=4000, sound=True):
-    global _notify_win, _notify_controls, _notify_timer
+    win = _TOAST_STATE.get("win")
+    controls = _TOAST_STATE.get("controls") or []
+    if win and controls:
+        try:
+            win.removeControls(controls)
+        except Exception:
+            for ctrl in controls:
+                try:
+                    win.removeControl(ctrl)
+                except Exception:
+                    pass
+    _TOAST_STATE["win"] = None
+    _TOAST_STATE["controls"] = []
+    _TOAST_STATE["icon"] = None
+
+def notify(heading, message, icon="", time=4000, sound=False):
+    heading_txt = "[B]%s[/B]" % str(heading or "iVue")
+    msg_txt = str(message or "")
+    icon_path = str(icon) if icon else os.path.join(HOME, "icon.png")
+
     try:
-        _clear_toast()
+        win_id = xbmcgui.getCurrentWindowDialogId()
+        if win_id == 9999:
+            win_id = xbmcgui.getCurrentWindowId()
+        win = xbmcgui.Window(win_id)
+    except Exception:
+        xbmc.executebuiltin(
+            'Notification("%s", "%s", %d, "%s")'
+            % (
+                str(heading or "iVue").replace('"', "'"),
+                msg_txt.replace('"', "'"),
+                int(time),
+                icon_path.replace('"', "'"),
+            )
+        )
+        return
 
-        skin = _get_skin_dir("custom_yesno.xml")
-        media_dir = os.path.join(ADDON_PATH, "resources", "skins", skin, "media")
-        bg_tex = os.path.join(media_dir, "notify_panel.png")
-        logo_tex = icon if (icon and os.path.exists(icon)) else os.path.join(media_dir, "ivue_orange_logo.png")
+    # Reuse existing toast controls on the same window for zero-flicker updates
+    existing_win = _TOAST_STATE.get("win")
+    existing_ctrls = _TOAST_STATE.get("controls") or []
+    if existing_win is win and len(existing_ctrls) == 4 and _TOAST_STATE.get("icon") == icon_path:
+        old_timer = _TOAST_STATE.get("timer")
+        if old_timer:
+            try:
+                old_timer.cancel()
+            except Exception:
+                pass
+        try:
+            existing_ctrls[2].setLabel(heading_txt)
+            existing_ctrls[3].setLabel(msg_txt)
+            t = threading.Timer(max(1.0, int(time) / 1000.0), _clear_toast)
+            t.daemon = True
+            _TOAST_STATE["timer"] = t
+            t.start()
+            return
+        except Exception:
+            pass
 
-        win = xbmcgui.Window(xbmcgui.getCurrentWindowId())
+    _clear_toast()
 
-        bg = xbmcgui.ControlImage(848, 38, 430, 104, bg_tex)
-        logo = xbmcgui.ControlImage(868, 62, 56, 56, logo_tex, aspectRatio=2)
-        title = xbmcgui.ControlLabel(
-            936, 60, 322, 28,
-            _bold(heading),
+    try:
+        card_w, card_h = 440, 82
+        card_x = 1280 - card_w - 22
+        card_y = 22
+
+        bg_ctrl = xbmcgui.ControlImage(
+            card_x,
+            card_y,
+            card_w,
+            card_h,
+            os.path.join(MEDIA, "notify_panel.png"),
+        )
+        icon_ctrl = xbmcgui.ControlImage(
+            card_x + 14,
+            card_y + 13,
+            56,
+            56,
+            icon_path,
+            aspectRatio=2,
+        )
+        title_ctrl = xbmcgui.ControlLabel(
+            card_x + 82,
+            card_y + 13,
+            card_w - 98,
+            26,
+            heading_txt,
             font="font13",
             textColor="FFFF7E14",
-            alignment=4,  # center Y, left X
         )
-        body = xbmcgui.ControlLabel(
-            936, 90, 322, 28,
-            str(message),
+        msg_ctrl = xbmcgui.ControlLabel(
+            card_x + 82,
+            card_y + 41,
+            card_w - 98,
+            28,
+            msg_txt,
             font="font12",
-            textColor="FFE2E8F0",
-            alignment=4,
+            textColor="FFECEFF4",
         )
 
-        controls = [bg, logo, title, body]
+        controls = [bg_ctrl, icon_ctrl, title_ctrl, msg_ctrl]
         win.addControls(controls)
 
-        _notify_win = win
-        _notify_controls = controls
-
-        _notify_timer = threading.Timer(max(1.0, time / 1000.0), _clear_toast)
-        _notify_timer.start()
+        t = threading.Timer(max(1.0, int(time) / 1000.0), _clear_toast)
+        t.daemon = True
+        _TOAST_STATE["win"] = win
+        _TOAST_STATE["controls"] = controls
+        _TOAST_STATE["timer"] = t
+        _TOAST_STATE["icon"] = icon_path
+        t.start()
     except Exception:
-        xbmcgui.Dialog().notification(heading, message, icon, time, sound)
+        xbmc.executebuiltin(
+            'Notification("%s", "%s", %d, "%s")'
+            % (
+                str(heading or "iVue").replace('"', "'"),
+                msg_txt.replace('"', "'"),
+                int(time),
+                icon_path.replace('"', "'"),
+            )
+        )
+
 
         
 if __name__ == "__main__":

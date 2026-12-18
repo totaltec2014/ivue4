@@ -43,6 +43,7 @@ ACTION_UP = 3
 ACTION_DOWN = 4
 ACTION_SELECT_ITEM = 7
 ACTION_PARENT_DIR = 9
+ACTION_PREVIOUS_MENU = 10
 ACTION_MOUSE_SELECT = 100
 ACTION_MOUSE_MOVE = 107
 
@@ -57,6 +58,8 @@ KEY_NAV_BACK = 92
 KEY_CONTEXT_MENU = 117
 KEY_HOME = 159
 KEY_ESC = 61467
+
+
 
 
 def local_strings(id, replacements = None):
@@ -202,12 +205,12 @@ class ActionGrabber(xbmcgui.WindowXMLDialog):
 
     def onAction(self, action):
         code = action.getId()
-        
-        if code in [ACTION_PARENT_DIR, KEY_NAV_BACK,  KEY_BUTTON_X, KEY_CONTEXT_MENU, KEY_HOME, KEY_ESC]:       
-            self.key = addon.getSetting(self.type) 
+
+        if code in [ACTION_PARENT_DIR, KEY_NAV_BACK, ACTION_PREVIOUS_MENU, KEY_BUTTON_X, KEY_CONTEXT_MENU, KEY_HOME, KEY_ESC] or action.getButtonCode() == KEY_ESC:
+            self.key = addon.getSetting(self.type)
             self.close()
-            
-        elif not code in [ACTION_LEFT, ACTION_RIGHT, ACTION_UP, ACTION_DOWN, ACTION_SELECT_ITEM, ACTION_MOUSE_SELECT, ACTION_MOUSE_MOVE,  ACTION_GESTURE_BEGIN, ACTION_GESTURE_END, ACTION_GESTURE_PAN, ACTION_GESTURE_ABORT]:
+
+        elif code != 0 and code not in [ACTION_LEFT, ACTION_RIGHT, ACTION_UP, ACTION_DOWN, ACTION_SELECT_ITEM, ACTION_MOUSE_SELECT, ACTION_MOUSE_MOVE, ACTION_GESTURE_BEGIN, ACTION_GESTURE_END, ACTION_GESTURE_PAN, ACTION_GESTURE_ABORT]:
             self.key = str(code)
             self.close()
 
@@ -216,104 +219,92 @@ class ActionGrabber(xbmcgui.WindowXMLDialog):
         _dialog = ActionGrabber(type)
         _dialog.doModal()
         key = _dialog.key
-        if not key == addon.getSetting(type):
+        if key and key != addon.getSetting(type):
             ivue_dialog.ok(local_strings(30107), local_strings(30111))
-        addon.setSetting(type, key)
+            addon.setSetting(type, key)
         del _dialog
-        
 
-def SoftReset(silent=None):	
+
+def SoftReset(silent=None):
     clearFiles = ["addons.ini"]
     keepFiles = ["settings.xml"]
-    for root, dirs, files in os.walk(fullPath,topdown=True):
-	    dirs[:] = [d for d in dirs if d not in ['skins']]
-	    for name in files:
-		    if name.endswith(".xml") and name not in keepFiles:
-			    try:
-				    os.remove(os.path.join(root,name))
-			    except:
-				    ivue_dialog.ok(local_strings(30107), local_strings(30112, "guide.xml"))
-				    pass
-		    elif name in clearFiles:
-			    try:
-				    os.remove(os.path.join(root,name))
-			    except:
-				    ivue_dialog.ok(local_strings(30107), local_strings(30112, "Addons.ini"))
-				    pass
-		    else:
-			    continue
+    for root, dirs, files in os.walk(fullPath, topdown=True):
+        dirs[:] = [d for d in dirs if d not in ['skins']]
+        for name in files:
+            if name.endswith(".xml") and name not in keepFiles:
+                try:
+                    os.remove(os.path.join(root, name))
+                except Exception:
+                    ivue_dialog.ok(local_strings(30107), local_strings(30112, "guide.xml"))
+            elif name in clearFiles:
+                try:
+                    os.remove(os.path.join(root, name))
+                except Exception:
+                    ivue_dialog.ok(local_strings(30107), local_strings(30112, "Addons.ini"))
     if not silent:
-	    ivue_dialog.ok(local_strings(30107), local_strings(30005))
+        ivue_dialog.ok(local_strings(30107), local_strings(30005))
 
 
 def HardReset():
     try:
-	    shutil.rmtree(fullPath,ignore_errors=True, onerror=None)
-	    if not os.path.exists(fullPath):
-		    ivue_dialog.ok(local_strings(30107), local_strings(30006))
-	    else:
-		    ivue_dialog.ok(local_strings(30107), local_strings(30109))
-    except:				   
-	    ivue_dialog.ok(local_strings(30107),  local_strings(30109))
+        shutil.rmtree(fullPath, ignore_errors=True, onerror=None)
+        if not os.path.exists(fullPath):
+            ivue_dialog.ok(local_strings(30107), local_strings(30006))
+        else:
+            ivue_dialog.ok(local_strings(30107), local_strings(30109))
+    except Exception:
+        ivue_dialog.ok(local_strings(30107), local_strings(30109))
 
 
-
-def purgeDB():			
-    
+def purgeDB():
     try:
-	    os.remove(os.path.join(fullPath,'master.db'))
-	    if not os.path.exists(os.path.join(fullPath,'master.db')):
-	        ivue_dialog.ok(local_strings(30107), local_strings(30007))             
-    except:				   
-	    ivue_dialog.ok(local_strings(30107), local_strings(30112, "database"))
+        os.remove(os.path.join(fullPath, 'master.db'))
+        if not os.path.exists(os.path.join(fullPath, 'master.db')):
+            ivue_dialog.ok(local_strings(30107), local_strings(30007))
+    except Exception:
+        ivue_dialog.ok(local_strings(30107), local_strings(30112, "database"))
+
 
 def WipeLogos():
     try:
-	    shutil.rmtree(logoPath,ignore_errors=True, onerror=None)
-	    if not os.path.exists(logoPath):
-		    SoftReset(silent=True)
-		    ivue_dialog.ok(local_strings(30107), local_strings(30007))     
-    except:				   
-	    ivue_dialog.ok(local_strings(30107), local_strings(30110))
+        shutil.rmtree(logoPath, ignore_errors=True, onerror=None)
+        if not os.path.exists(logoPath):
+            SoftReset(silent=True)
+            ivue_dialog.ok(local_strings(30107), local_strings(30007))
+    except Exception:
+        ivue_dialog.ok(local_strings(30107), local_strings(30110))
 
 
-		
-prnum=""
-try:
-    prnum= sys.argv[ 1 ]
-except:
-    pass
+if __name__ == '__main__':
+    prnum = sys.argv[1] if len(sys.argv) > 1 else ""
 
-if prnum == 'soft':
-    SoftReset()
- 
-elif prnum == 'hard':
-    HardReset()
+    if prnum == 'soft':
+        SoftReset()
 
-elif prnum == 'addons2':
-    addons2()
-    
+    elif prnum == 'hard':
+        HardReset()
 
-elif prnum == 'purge':
-    purgeDB()
+    elif prnum == 'purge':
+        purgeDB()
 
-elif prnum == 'logos':
-    WipeLogos()
-    
-elif prnum == 'Categories':
-    ActionGrabber.get_action('cat_keymap')
-    
-elif prnum == 'pCategories':
-    ActionGrabber.get_action('pcategory_keymap')
-    
-elif prnum == 'Search':
-    ActionGrabber.get_action('search_keymap')
-    
-elif prnum == 'iPlayer':
-    ActionGrabber.get_action('iplayer_keymap')
-    
-elif prnum == 'itv':
-    ActionGrabber.get_action('itv_keymap')
-    
-elif prnum == 'Catchup':
-    ActionGrabber.get_action('catchup_keymap')
+    elif prnum == 'logos':
+        WipeLogos()
+
+    elif prnum == 'Categories':
+        ActionGrabber.get_action('cat_keymap')
+
+    elif prnum == 'pCategories':
+        ActionGrabber.get_action('pcategory_keymap')
+
+    elif prnum == 'Search':
+        ActionGrabber.get_action('search_keymap')
+
+    elif prnum == 'iPlayer':
+        ActionGrabber.get_action('iplayer_keymap')
+
+    elif prnum == 'itv':
+        ActionGrabber.get_action('itv_keymap')
+
+    elif prnum == 'Catchup':
+        ActionGrabber.get_action('catchup_keymap')
+

@@ -114,7 +114,7 @@
                     <default>false</default>
                     <control type="toggle" />
                 </setting>
-                <setting id="notifications.enabled" type="boolean" label="30149">
+                <setting id="sync.notifications" type="boolean" label="30149">
                     <level>0</level>
                     <default>false</default>
                     <control type="toggle" />
@@ -233,6 +233,11 @@
                     <default>true</default>
                     <control type="toggle" />
                 </setting>
+                <setting id="direct.channel.input" type="boolean" label="30018" help="">
+                	<level>0</level>
+	                <default>false</default>
+	                <control type="toggle" />
+                </setting>                
             </group>
         </category>
 
