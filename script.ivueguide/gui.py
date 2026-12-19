@@ -322,6 +322,7 @@ class TVGuide(xbmcgui.WindowXML):
         self._exitMenuOpen = False
         self._numBuffer = ''
         self._numTimer = None
+        self._manualScroll = False
         self.isClosing = False
         self.controlAndProgramList = list()
         self.ignoreMissingControlIds = list()
@@ -540,8 +541,9 @@ class TVGuide(xbmcgui.WindowXML):
 
         elif not self.osdEnabled:
             pass  # skip the rest of the actions
-
-        elif action.getId() in [ACTION_PARENT_DIR, KEY_NAV_BACK, ACTION_PREVIOUS_MENU,KEY_BUTTON_X, ACTION_STOP]:
+            
+        elif action.getId() in [ACTION_PARENT_DIR, KEY_NAV_BACK, ACTION_PREVIOUS_MENU, KEY_BUTTON_X, ACTION_STOP]:
+            self._manualScroll = False
             self.viewStartDate = datetime.datetime.today()
             self.viewStartDate -= \
                 datetime.timedelta(minutes=self.viewStartDate.minute % 30,
@@ -561,6 +563,7 @@ class TVGuide(xbmcgui.WindowXML):
 
         elif action.getId() in [KEY_BUTTON_X, ACTION_STOP]:
             self._hideOsd()
+            self._manualScroll = False
             self.viewStartDate = datetime.datetime.today()
             self.viewStartDate -= \
                 datetime.timedelta(minutes=self.viewStartDate.minute % 30,
@@ -695,10 +698,12 @@ class TVGuide(xbmcgui.WindowXML):
         elif action.getId() == ACTION_MOUSE_WHEEL_DOWN:
             self._moveDown(scrollEvent=True)
         elif action.getId() == KEY_HOME:
+            self._manualScroll = False
             self.viewStartDate = datetime.datetime.today()
             self.viewStartDate -= datetime.timedelta(minutes=self.viewStartDate.minute % 30,
                                                      seconds=self.viewStartDate.second)
             self.onRedrawEPG(self.channelIdx, self.viewStartDate)
+
 
         elif action.getId() in [KEY_CONTEXT_MENU, ACTION_PREVIOUS_MENU] and controlInFocus is not None:
             program = self._getProgramFromControl(controlInFocus)
@@ -732,10 +737,12 @@ class TVGuide(xbmcgui.WindowXML):
             self._showCatMenu(cats='Channels')
 
         elif controlId == self.C_MAIN_MOUSE_HOME:
+            self._manualScroll = False
             self.viewStartDate = datetime.datetime.today()
             self.viewStartDate -= datetime.timedelta(minutes=self.viewStartDate.minute % 30, seconds=self.viewStartDate.second)
             self.onRedrawEPG(self.channelIdx, self.viewStartDate)
             return
+
         elif controlId == self.C_MAIN_MOUSE_LEFT:
             self.viewStartDate -= datetime.timedelta(hours=2)
             self.onRedrawEPG(self.channelIdx, self.viewStartDate)
@@ -1015,6 +1022,7 @@ class TVGuide(xbmcgui.WindowXML):
         if resp < 0:
             self._showSchMenu(program)
         else:
+            self._manualScroll = True
             selected_hour = int(Times[resp].split(':')[0])
             self.viewStartDate = now.replace(hour=selected_hour, minute=0, second=0, microsecond=0) + datetime.timedelta(days=day_offset)
             self.onRedrawEPG(self.channelIdx, self.viewStartDate)
@@ -1336,19 +1344,23 @@ class TVGuide(xbmcgui.WindowXML):
         control = self._findControlOnLeft(currentFocus)
         if control is not None:
             self.setFocus(control)
-        elif control == None:
+        elif control is None:
+            self._manualScroll = True
             self.viewStartDate -= datetime.timedelta(hours=2)
             self.focusPoint.x = self.epgView.right
             self.onRedrawEPG(self.channelIdx, self.viewStartDate, focusFunction=self._findControlOnLeft)
 
+
     def _right(self, currentFocus):
         control = self._findControlOnRight(currentFocus)
-        if control != None:
+        if control is not None:
             self.setFocus(control)
         else:
+            self._manualScroll = True
             self.viewStartDate += datetime.timedelta(hours=2)
             self.focusPoint.x = self.epgView.left
             self.onRedrawEPG(self.channelIdx, self.viewStartDate, focusFunction=self._findControlOnRight)
+
 
     def _up(self, currentFocus):
         currentFocus.x = self.focusPoint.x
@@ -1373,12 +1385,15 @@ class TVGuide(xbmcgui.WindowXML):
                              focusFunction=self._findControlBelow)
 
     def _nextDay(self):
+        self._manualScroll = True
         self.viewStartDate += datetime.timedelta(days=1)
         self.onRedrawEPG(self.channelIdx, self.viewStartDate)
 
     def _previousDay(self):
+        self._manualScroll = True
         self.viewStartDate -= datetime.timedelta(days=1)
         self.onRedrawEPG(self.channelIdx, self.viewStartDate)
+
 
     def _moveUp(self, count=1, scrollEvent=False):
         if scrollEvent:
@@ -1536,6 +1551,17 @@ class TVGuide(xbmcgui.WindowXML):
         debug('onRedrawEPG')
 
         self.redrawingEPG = True
+        now_slot = datetime.datetime.today()
+        now_slot -= datetime.timedelta(minutes=now_slot.minute % 30, seconds=now_slot.second, microseconds=now_slot.microsecond)
+        lag_secs = (now_slot - self.viewStartDate).total_seconds()
+        if 0 <= lag_secs <= 1800:
+            self.viewStartDate = now_slot
+            startTime = now_slot
+            self._manualScroll = False
+        else:
+            self._manualScroll = abs(lag_secs) >= 60
+
+
         self.mode = MODE_EPG
         self._showControl(self.C_MAIN_EPG)
         self.updateTimebar(scheduleTimer=False)
@@ -1803,12 +1829,14 @@ class TVGuide(xbmcgui.WindowXML):
             if 'posy' in chan_data:
                 self.focusPoint.y = chan_data['posy']
 
+        self._manualScroll = False
         self.viewStartDate = datetime.datetime.today()
         self.viewStartDate -= \
             datetime.timedelta(minutes=self.viewStartDate.minute % 30,
                                seconds=self.viewStartDate.second)
         self.onRedrawEPG(self.channelIdx, self.viewStartDate)
         self.updateTimebar(scheduleTimer=True)
+
 
     def set_playing(self):
         chan = {'posy': self.focusPoint.y, 'idx': self.channelIdx}
@@ -2002,14 +2030,36 @@ class TVGuide(xbmcgui.WindowXML):
                 pass
             control.setPosition(int(self._secondsToXposition(timeDelta.seconds)), y)
 
-        if not self.player.isPlaying() and timeDelta.days == 0 and 1800 <= timeDelta.seconds <= 1805:
+        if not self._manualScroll and not self.player.isPlaying() and timeDelta.days == 0 and 1800 < timeDelta.seconds < 7200:
+            focused_prog = None
+            try:
+                cur_ctrl = self.getFocus()
+                focused_prog = self._getProgramFromControl(cur_ctrl)
+            except Exception:
+                focused_prog = None
+
             self.viewStartDate = datetime.datetime.today()
             self.viewStartDate -= datetime.timedelta(
                 minutes=self.viewStartDate.minute % 30,
                 seconds=self.viewStartDate.second,
             )
-            self.onRedrawEPG(self.channelIdx, self.viewStartDate)
+
+            def _keep_program_focus(point):
+                if focused_prog and getattr(focused_prog, 'channel', None) and getattr(focused_prog, 'startDate', None):
+                    for elem in self.controlAndProgramList:
+                        p = elem.program
+                        if (
+                            getattr(p, 'channel', None)
+                            and p.channel.id == focused_prog.channel.id
+                            and p.startDate == focused_prog.startDate
+                        ):
+                            return elem.control
+                return self._findControlAt(point)
+
+            self.onRedrawEPG(self.channelIdx, self.viewStartDate, focusFunction=_keep_program_focus)
             self.updateTimebar(scheduleTimer=True)
+
+
 
         elif scheduleTimer and not xbmc.Monitor().abortRequested() and not self.isClosing:
             self._timebarTimer = threading.Timer(1, self.updateTimebar)

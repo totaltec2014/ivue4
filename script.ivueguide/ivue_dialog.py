@@ -466,7 +466,16 @@ def _clear_toast():
 def notify(heading, message, icon="", time=4000, sound=False):
     heading_txt = "[B]%s[/B]" % str(heading or "iVue")
     msg_txt = str(message or "")
-    icon_path = str(icon) if icon else os.path.join(ADDON_PATH, "icon.png")
+
+    # Prefer orange iVue icon if available, otherwise fall back to icon.png
+    default_icon = os.path.join(ADDON_PATH, "resources", "png", "ivue_orange_logo.png")
+    if not os.path.exists(default_icon):
+        default_icon = os.path.join(ADDON_PATH, "resources", "skins", "Default", "media", "ivue_orange_logo.png")
+    if not os.path.exists(default_icon):
+        default_icon = os.path.join(ADDON_PATH, "icon.png")
+
+    icon_path = str(icon) if (icon and not str(icon).endswith("icon.png")) else default_icon
+
     skin = _get_skin_dir("custom_yesno.xml")
     panel_tex = os.path.join(ADDON_PATH, "resources", "skins", skin, "media", "notify_panel.png")
     if not os.path.exists(panel_tex):
@@ -489,6 +498,7 @@ def notify(heading, message, icon="", time=4000, sound=False):
         )
         return
 
+    # Reuse existing toast controls on the same window for zero-flicker updates
     existing_win = _TOAST_STATE.get("win")
     existing_ctrls = _TOAST_STATE.get("controls") or []
     if existing_win is win and len(existing_ctrls) == 4 and _TOAST_STATE.get("icon") == icon_path:
@@ -512,9 +522,9 @@ def notify(heading, message, icon="", time=4000, sound=False):
     _clear_toast()
 
     try:
-        card_w, card_h = 440, 82
-        card_x = 1280 - card_w - 22
-        card_y = 22
+        card_w, card_h = 370, 74
+        card_x = 1280 - card_w - 10
+        card_y = 44
 
         bg_ctrl = xbmcgui.ControlImage(
             card_x,
@@ -524,27 +534,27 @@ def notify(heading, message, icon="", time=4000, sound=False):
             panel_tex,
         )
         icon_ctrl = xbmcgui.ControlImage(
-            card_x + 14,
-            card_y + 13,
-            56,
-            56,
+            card_x + 12,
+            card_y + 11,
+            52,
+            52,
             icon_path,
             aspectRatio=2,
         )
         title_ctrl = xbmcgui.ControlLabel(
-            card_x + 82,
-            card_y + 13,
-            card_w - 98,
-            26,
+            card_x + 74,
+            card_y + 11,
+            card_w - 86,
+            24,
             heading_txt,
             font="font13",
             textColor="FFFF7E14",
         )
         msg_ctrl = xbmcgui.ControlLabel(
-            card_x + 82,
-            card_y + 41,
-            card_w - 98,
-            28,
+            card_x + 74,
+            card_y + 37,
+            card_w - 86,
+            26,
             msg_txt,
             font="font12",
             textColor="FFECEFF4",
@@ -570,6 +580,7 @@ def notify(heading, message, icon="", time=4000, sound=False):
                 icon_path.replace('"', "'"),
             )
         )
+
 
 
 if __name__ == "__main__":
